@@ -15,6 +15,9 @@ const changeNameLink = document.getElementById("changeNameLink");
 const createNameInput = document.getElementById("createNameInput");
 const createMapInput = document.getElementById("createMapInput");
 const createMaxInput = document.getElementById("createMaxInput");
+const createModeInput = document.getElementById("createModeInput");
+const createScoreInput = document.getElementById("createScoreInput");
+const createTimeInput = document.getElementById("createTimeInput");
 const createBtn = document.getElementById("createBtn");
 const lobbyListBody = document.getElementById("lobbyListBody");
 const lobbyListEmpty = document.getElementById("lobbyListEmpty");
@@ -105,9 +108,10 @@ async function refreshLobbies() {
     const tr = document.createElement("tr");
     const name = document.createElement("td"); name.textContent = lobby.name;
     const map = document.createElement("td"); map.className = "map"; map.textContent = lobby.mapName || "";
+    const mode = document.createElement("td"); mode.className = "mode"; mode.textContent = (lobby.mode || "ffa").toUpperCase();
     const count = document.createElement("td"); count.textContent = `${lobby.count}/${lobby.maxPlayers}`;
     const code = document.createElement("td"); code.className = "code"; code.textContent = lobby.code;
-    tr.append(name, map, count, code);
+    tr.append(name, map, mode, count, code);
     tr.addEventListener("click", () => joinLobby(lobby.code));
     lobbyListBody.appendChild(tr);
   }
@@ -117,13 +121,16 @@ createBtn.addEventListener("click", async () => {
   const name = createNameInput.value.trim() || "Lobby";
   const maxPlayers = Math.min(16, Math.max(2, parseInt(createMaxInput.value, 10) || 8));
   const mapId = createMapInput.value || undefined;
+  const mode = createModeInput.value || "ffa";
+  const scoreLimit = Math.min(200, Math.max(1, parseInt(createScoreInput.value, 10) || 30));
+  const timeLimitSec = Math.min(3600, Math.max(60, (parseInt(createTimeInput.value, 10) || 10) * 60));
   createBtn.disabled = true;
   joinError.textContent = "";
   try {
     const res = await fetch("/api/lobbies", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, maxPlayers, mapId }),
+      body: JSON.stringify({ name, maxPlayers, mapId, mode, scoreLimit, timeLimitSec }),
     });
     if (!res.ok) { joinError.textContent = "Couldn't create a lobby right now — try again."; return; }
     const created = await res.json();

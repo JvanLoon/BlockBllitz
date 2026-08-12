@@ -106,9 +106,31 @@ bolt-on later instead of a rewrite.
       `buildWeaponMesh`) so it's obvious what's on offer. Picking one up marks it
       unavailable for 25s (`server/Lobby.cs`); ownership persists across respawns; the
       server rejects switching to an unowned weapon. Keys are now 1-5 (knife first).
-- [ ] Game modes (TDM, FFA, rounds) — start simple: a score-limited FFA (first to N kills,
-      or a timed round), with a winner screen and reset. Turns endless-respawn FFA into an
-      actual match with a start/end.
+- [x] Game modes (FFA, TDM) — a lobby now runs a *match* instead of endless respawning:
+      it ends on either a score limit or a time limit, shows a winner screen, then auto-resets
+      after 8s (scores cleared, everyone respawned) so a new match starts without a new lobby.
+      Both limits are picked per-lobby at creation (mode dropdown + score/minutes inputs in
+      the create form, clamped server-side in `LobbyManager`); the server browser lists each
+      lobby's mode. **FFA**: first player to N kills, or most kills when time runs out (exact
+      ties = draw). **TDM**: two teams, balanced at join by claiming a slot under a lock
+      (`Lobby.AssignTeam`) rather than counting live membership — a player is assigned a team
+      *before* being registered, so two simultaneous joins counting `_players` could both pick
+      the same team. Friendly fire is off (`TryHitscan` skips same-team targets, so shots pass
+      through allies), and kills score for the team. Match state rides a low-frequency JSON
+      `matchState` message (phase / team score / winner) next to the existing binary stream;
+      the per-player team is one spare bit in the state record's flags byte, so the 49-byte
+      record is unchanged. Client shows a top-center mode/score/clock HUD, a round-end overlay
+      with a live reset countdown, team-colored player models, and a team-grouped scoreboard.
+      The round clock is estimated forward from the last known (tick, wall-clock) pair, since
+      delta compression means no state message arrives while everyone is idle.
+      An empty lobby holds its clock at full time and clears any finished round, so whoever
+      joins next gets a fresh match instead of inheriting one that ran down while nobody was
+      there (this actually mattered for the permanent `PUBLIC` lobby).
+      Verified headlessly with `tools/modetest.js` (bot-driven): FFA and TDM each ran several
+      full score-limit cycles (end -> winner -> auto-reset -> replay); the time-limit path
+      ended a round with `reason=time`; and friendly fire was confirmed off by having a bot
+      knife a *teammate* point-blank for 35s for zero deaths, against an identical FFA control
+      run that produced 6 kills (proving the bot's aim, so the zero isn't a false pass).
 - [x] Simple lobby / room codes for private matches — on load: pick a name, then a server
       browser (`client/lobby.js`). Create a lobby (name + max players up to 16) with a
       Create button; it appears in everyone's browser list (polled `GET /api/lobbies`) and

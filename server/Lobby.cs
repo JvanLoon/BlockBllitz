@@ -42,6 +42,16 @@ public sealed class Lobby
     private const float PlayerRadius = 0.4f;   // used for obstacle collision
     private const float BoxHalfXZ = 0.4f;      // player hit box horizontal half-extent
 
+    // Match structure: a lobby plays one match at a time, ending on either a score limit or a
+    // time limit, then auto-resets (kills/deaths cleared, everyone respawned) after a short
+    // "winner screen" pause so a new match starts without needing a fresh lobby.
+    private static readonly uint ResultsDelayTicks = TickRate * 8; // 8s showing the winner before reset
+    private MatchPhase _phase = MatchPhase.Playing;
+    private uint _matchStartTick;
+    private uint _matchEndTick;
+    private readonly int[] _teamKills = new int[2]; // TDM only: [red, blue]; unused (stays 0) in FFA
+    private MatchWinner? _winner;
+
     // Weapon pickups: walk within this radius of a pad's centre while it's available to claim
     // its gun; it then goes on cooldown and reappears later.
     private const float PickupRadius = 1.1f;
@@ -70,12 +80,18 @@ public sealed class Lobby
     public string MapId => _map.Id;
     public string MapName => _map.Name;
     public int PlayerCount => _players.Count;
+    public GameMode Mode { get; }
+    public int ScoreLimit { get; }
+    public int TimeLimitSec { get; }
 
-    public Lobby(string code, string name, int maxPlayers, string mapId, ILogger log)
+    public Lobby(string code, string name, int maxPlayers, string mapId, GameMode mode, int scoreLimit, int timeLimitSec, ILogger log)
     {
         Code = code;
         Name = name;
         MaxPlayers = maxPlayers;
+        Mode = mode;
+        ScoreLimit = scoreLimit;
+        TimeLimitSec = timeLimitSec;
         _map = Maps.Get(mapId);
         _log = log;
         _pickupAvailable = _map.WeaponPickups.Select(_ => true).ToArray();
@@ -102,6 +118,7 @@ public sealed class Lobby
             Socket = socket,
         };
         player.Name = "Blitzer-" + player.Id[..4];
+        AssignTeam(player);
         Spawn(player);
 
         // Send the welcome BEFORE registering the player, so this send can't race with the
@@ -115,6 +132,11 @@ public sealed class Lobby
             lobbyName = Name,
             mapId = _map.Id,
             mapName = _map.Name,
+            mode = Mode == GameMode.Tdm ? "tdm" : "ffa",
+            scoreLimit = ScoreLimit,
+            timeLimitSec = TimeLimitSec,
+            matchStartTick = _matchStartTick,
+            team = player.Team,
             tickRate = TickRate,
             sendRate = SendRate,
             arenaHalf = _map.ArenaHalf,
@@ -153,6 +175,7 @@ public sealed class Lobby
         finally
         {
             _players.TryRemove(player.Id, out _);
+            ReleaseTeam(player);
             _log.LogInformation("Player {Id} left lobby {Code} ({Count} online)", player.Id, Code, _players.Count);
             if (socket.State == WebSocketState.Open)
             {
@@ -286,6 +309,7 @@ public sealed class Lobby
     private List<Player> Step(float dt)
     {
         var hitShooters = new List<Player>();
+        bool matchActive = _phase == MatchPhase.Playing;
 
         for (int i = 0; i < _map.WeaponPickups.Length; i++)
             if (!_pickupAvailable[i] && _tick >= _pickupRespawnTick[i]) _pickupAvailable[i] = true;
@@ -314,7 +338,8 @@ public sealed class Lobby
             }
 
             // Weapon pickups: claim any available pad within reach, granting that gun.
-            for (int i = 0; i < _map.WeaponPickups.Length; i++)
+            // Frozen during the post-match winner screen, same as firing.
+            for (int i = 0; i < _map.WeaponPickups.Length && matchActive; i++)
             {
                 if (!_pickupAvailable[i]) continue;
                 var pu = _map.WeaponPickups[i];
@@ -355,8 +380,9 @@ public sealed class Lobby
 
             // Firing: server owns the fire-rate cooldown and ammo so clients can't cheat either.
             // Semi-auto weapons additionally require a fresh press (no holding down for auto-fire).
+            // Frozen during the post-match winner screen.
             bool hasAmmo = w.InfiniteAmmo || p.CurrentAmmo > 0;
-            bool wantsFire = applied > 0 && inp.Fire && !p.Reloading && hasAmmo && _tick >= p.NextShotTick;
+            bool wantsFire = matchActive && applied > 0 && inp.Fire && !p.Reloading && hasAmmo && _tick >= p.NextShotTick;
             if (w.SemiAuto && p.FireHeldPrev) wantsFire = false;
             if (wantsFire)
             {
@@ -370,7 +396,113 @@ public sealed class Lobby
             RecordHistory(p);
         }
 
+        CheckMatchEnd();
         return hitShooters;
+    }
+
+    // ---- Match lifecycle: score/time limit, winner screen, auto-reset -------------
+
+    /// <summary>Checks win conditions while playing, or advances past the winner screen once
+    /// its delay has elapsed. Called once per tick from <see cref="Step"/>.</summary>
+    private void CheckMatchEnd()
+    {
+        // Nobody here: hold the round at full time (and clear any finished one), so whoever
+        // joins next gets a fresh match rather than inheriting a clock that ran down — or a
+        // winner screen that ended — while the lobby sat empty.
+        if (_players.IsEmpty)
+        {
+            if (_phase == MatchPhase.Ended) ResetMatch();
+            else _matchStartTick = _tick;
+            return;
+        }
+
+        if (_phase == MatchPhase.Ended)
+        {
+            if (_tick - _matchEndTick >= ResultsDelayTicks) ResetMatch();
+            return;
+        }
+
+        if (Mode == GameMode.Tdm)
+        {
+            for (int t = 0; t < 2; t++)
+                if (_teamKills[t] >= ScoreLimit) { EndMatch(new MatchWinner("team", null, null, t, "score")); return; }
+        }
+        else
+        {
+            foreach (var p in _players.Values)
+                if (p.Kills >= ScoreLimit) { EndMatch(new MatchWinner("player", p.Id, p.Name, 0, "score")); return; }
+        }
+
+        float elapsed = (_tick - _matchStartTick) / (float)TickRate;
+        if (elapsed < TimeLimitSec) return;
+
+        if (Mode == GameMode.Tdm)
+        {
+            if (_teamKills[0] == _teamKills[1]) EndMatch(new MatchWinner("draw", null, null, -1, "time"));
+            else EndMatch(new MatchWinner("team", null, null, _teamKills[0] > _teamKills[1] ? 0 : 1, "time"));
+        }
+        else
+        {
+            Player? best = null;
+            bool tie = false;
+            foreach (var p in _players.Values)
+            {
+                if (best is null || p.Kills > best.Kills) { best = p; tie = false; }
+                else if (p.Kills == best.Kills) tie = true;
+            }
+            if (best is null || tie) EndMatch(new MatchWinner("draw", null, null, -1, "time"));
+            else EndMatch(new MatchWinner("player", best.Id, best.Name, 0, "time"));
+        }
+    }
+
+    private void EndMatch(MatchWinner winner)
+    {
+        _winner = winner;
+        _phase = MatchPhase.Ended;
+        _matchEndTick = _tick;
+        _log.LogInformation("Lobby {Code} match ended ({Reason}): {Kind} {Name}", Code, winner.Reason, winner.Kind, winner.Name ?? winner.Team.ToString());
+    }
+
+    /// <summary>Starts a fresh match: clears scores, respawns everyone, restarts the clock.
+    /// Team assignments (TDM) are kept as-is rather than reshuffled.</summary>
+    private void ResetMatch()
+    {
+        foreach (var p in _players.Values)
+        {
+            p.Kills = 0;
+            p.Deaths = 0;
+            Spawn(p);
+        }
+        Array.Clear(_teamKills);
+        _winner = null;
+        _phase = MatchPhase.Playing;
+        _matchStartTick = _tick;
+    }
+
+    // Team sizes are tracked explicitly rather than counted from _players, because a player is
+    // assigned a team (and told it in their welcome) *before* being registered — two
+    // simultaneous joins counting live membership would both see the same sizes and could
+    // both pick the same team. Claiming a slot under this lock makes balancing atomic.
+    private readonly object _teamLock = new();
+    private readonly int[] _teamCounts = new int[2];
+
+    /// <summary>Claims a slot on whichever TDM team is currently smaller (random tie-break);
+    /// a no-op (team 0, unused) outside TDM.</summary>
+    private void AssignTeam(Player p)
+    {
+        if (Mode != GameMode.Tdm) { p.Team = 0; return; }
+        lock (_teamLock)
+        {
+            p.Team = _teamCounts[0] == _teamCounts[1] ? Random.Shared.Next(2) : (_teamCounts[0] < _teamCounts[1] ? 0 : 1);
+            _teamCounts[p.Team]++;
+        }
+    }
+
+    /// <summary>Releases the team slot claimed by <see cref="AssignTeam"/> when a player leaves.</summary>
+    private void ReleaseTeam(Player p)
+    {
+        if (Mode != GameMode.Tdm) return;
+        lock (_teamLock) _teamCounts[p.Team]--;
     }
 
     private void RecordHistory(Player p) => p.Hist[_tick % Player.HistorySize] = (_tick, p.X, p.Z, p.Y);
@@ -553,6 +685,7 @@ public sealed class Lobby
                 target.RespawnTick = _tick + (uint)RespawnDelayTicks;
                 shooter.Kills++;
                 target.Deaths++;
+                if (Mode == GameMode.Tdm) _teamKills[shooter.Team]++;
                 _log.LogInformation("{Killer} killed {Victim}", shooter.Name, target.Name);
             }
         }
@@ -589,6 +722,7 @@ public sealed class Lobby
         foreach (var t in _players.Values)
         {
             if (ReferenceEquals(t, shooter) || !t.Alive) continue;
+            if (Mode == GameMode.Tdm && t.Team == shooter.Team) continue; // no friendly fire
 
             // Lag compensation: test against where the shooter actually saw the target
             // (including their vertical position, so hitting a jumping target is accurate).
@@ -691,6 +825,7 @@ public sealed class Lobby
         if (_players.IsEmpty) return;
 
         await MaybeBroadcastRoster(ct);
+        await MaybeBroadcastMatch(ct);
 
         var bytes = BuildStateBinary();
         if (bytes is null) return; // nothing changed since last time — send nothing at all
@@ -760,6 +895,7 @@ public sealed class Lobby
         byte flags = 0;
         if (p.Alive) flags |= 1;
         if (p.Reloading) flags |= 2;
+        if (p.Team == 1) flags |= 4; // TDM only; always 0 (unset) in FFA
         s[8] = flags;
         BitConverter.TryWriteBytes(s[9..13], p.X);
         BitConverter.TryWriteBytes(s[13..17], p.Y);
@@ -830,6 +966,36 @@ public sealed class Lobby
         foreach (var p in _players.Values) { _lastRosterNames[p.Id] = p.Name; roster[p.Id] = p.Name; }
 
         await SendJson(_players.Values, new { type = "roster", players = roster }, ct);
+    }
+
+    private MatchPhase _lastSentPhase = MatchPhase.Playing;
+    private int[]? _lastSentTeamKills;
+    private MatchWinner? _lastSentWinner;
+
+    /// <summary>Low-frequency JSON companion carrying round state: current phase, TDM team
+    /// score, and (once ended) who won and why. Resent only when one of those actually
+    /// changes — per-player kills already ride the binary state stream.</summary>
+    private async Task MaybeBroadcastMatch(CancellationToken ct)
+    {
+        bool teamKillsChanged = _lastSentTeamKills is null || !_teamKills.AsSpan().SequenceEqual(_lastSentTeamKills);
+        bool phaseChanged = _phase != _lastSentPhase;
+        bool winnerChanged = !Equals(_winner, _lastSentWinner);
+        if (!teamKillsChanged && !phaseChanged && !winnerChanged) return;
+
+        _lastSentTeamKills = (int[])_teamKills.Clone();
+        _lastSentPhase = _phase;
+        _lastSentWinner = _winner;
+
+        await SendJson(_players.Values, new
+        {
+            type = "matchState",
+            phase = _phase == MatchPhase.Playing ? "playing" : "ended",
+            matchStartTick = _matchStartTick,
+            matchEndTick = _matchEndTick,
+            resultsDelaySec = ResultsDelayTicks / TickRate,
+            teamKills = _teamKills,
+            winner = _winner is { } w ? new { kind = w.Kind, id = w.Id, name = w.Name, team = w.Team, reason = w.Reason } : null,
+        }, ct);
     }
 
     private static Task SendJson(WebSocket socket, object payload, CancellationToken ct)

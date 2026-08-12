@@ -43,10 +43,14 @@ app.MapPost("/api/lobbies", async (HttpRequest req, LobbyManager manager) =>
     catch (JsonException) { return Results.BadRequest(); }
     if (body is null) return Results.BadRequest();
 
-    var lobby = manager.CreateLobby(body.Name, body.MaxPlayers, body.MapId);
+    var lobby = manager.CreateLobby(body.Name, body.MaxPlayers, body.MapId, body.Mode, body.ScoreLimit, body.TimeLimitSec);
     if (lobby is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-    return Results.Json(new { code = lobby.Code, name = lobby.Name, maxPlayers = lobby.MaxPlayers, mapId = lobby.MapId }, jsonOpts);
+    return Results.Json(new
+    {
+        code = lobby.Code, name = lobby.Name, maxPlayers = lobby.MaxPlayers, mapId = lobby.MapId,
+        mode = lobby.Mode == GameMode.Tdm ? "tdm" : "ffa", scoreLimit = lobby.ScoreLimit, timeLimitSec = lobby.TimeLimitSec,
+    }, jsonOpts);
 });
 
 // ---- Game connection: one WebSocket per player, routed to their lobby by ?code= ---
@@ -86,4 +90,7 @@ app.Run();
 record CreateLobbyRequest(
     [property: JsonPropertyName("name")] string? Name,
     [property: JsonPropertyName("maxPlayers")] int MaxPlayers,
-    [property: JsonPropertyName("mapId")] string? MapId);
+    [property: JsonPropertyName("mapId")] string? MapId,
+    [property: JsonPropertyName("mode")] string? Mode,
+    [property: JsonPropertyName("scoreLimit")] int ScoreLimit,
+    [property: JsonPropertyName("timeLimitSec")] int TimeLimitSec);

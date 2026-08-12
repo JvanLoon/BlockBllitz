@@ -54,6 +54,28 @@
     }
     #lobbyBadge b { color: #7fd7ff; }
 
+    /* Match HUD: mode, score/team progress, and round clock, top-center. */
+    #matchHud {
+      position: fixed; left: 50%; top: 10px; transform: translateX(-50%);
+      color: #cfe3ff; font: 700 13px ui-monospace, Consolas, monospace; letter-spacing: 1px;
+      text-shadow: 0 1px 2px #000; pointer-events: none; white-space: nowrap;
+    }
+    #matchHud .red { color: #ff5d5d; }
+    #matchHud .blue { color: #5db3ff; }
+
+    /* Round-end "winner screen": shown between matches while the server holds on the result
+       before auto-resetting. */
+    #roundEnd {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; background: rgba(6,8,16,0.6); color: #eaf2ff;
+      font: 800 44px system-ui, sans-serif; letter-spacing: 2px; pointer-events: none; z-index: 15;
+      text-shadow: 0 2px 6px #000;
+    }
+    #roundEnd small { margin-top: 10px; font: 500 15px system-ui, sans-serif; color: #b7cbe8; letter-spacing: 0; }
+    #roundEndWinner.red { color: #ff5d5d; }
+    #roundEndWinner.blue { color: #5db3ff; }
+    #roundEndWinner.draw { color: #cfe3ff; }
+
     /* Hitmarker: four short red ticks flashed around the crosshair on a confirmed hit. */
     #hitmarker {
       position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(45deg);
@@ -134,6 +156,7 @@
     .browserRow input[type="number"] { flex: 0 0 60px; }
     .browserRow button { flex: 0 0 auto; }
     #lobbyList td.map { color: #9fb4d6; font-size: 13px; }
+    #lobbyList td.mode { color: #7fd7ff; font-size: 12px; letter-spacing: 1px; }
     #createBtn, #joinCodeBtn {
       padding: 10px 18px; font: 800 14px system-ui, sans-serif; letter-spacing: 1px;
       color: #04121f; background: #5fd0ff; border: none; border-radius: 8px; cursor: pointer;
@@ -180,6 +203,9 @@
     #scoreboard td.k { color: #6bff9e; }
     #scoreboard td.d { color: #ff8a8a; }
     #scoreboard tr.me td { color: #ffe38a; }
+    #scoreboard tr.teamHeader td { font-weight: 700; letter-spacing: 1px; padding-top: 10px; border-bottom: 1px solid #263650; }
+    #scoreboard tr.teamHeader.red td { color: #ff5d5d; }
+    #scoreboard tr.teamHeader.blue td { color: #5db3ff; }
 
     /* Floating name tags (positioned in JS) */
     .nametag {
@@ -193,6 +219,7 @@
   <canvas id="renderCanvas"></canvas>
   <div id="title">BLOCKBLITZ</div>
   <div id="lobbyBadge" class="hidden"></div>
+  <div id="matchHud" class="hidden"></div>
   <!-- Connection status: hidden when healthy. Yellow = client-side lag (low FPS), orange =
        server-side lag (high ping / stalled), red = unexpectedly disconnected. -->
   <div id="connIcon" class="hidden" title="Connection status">
@@ -217,6 +244,11 @@
     </table>
   </div>
   <div id="death" class="hidden">ELIMINATED<small>respawning…</small></div>
+  <div id="roundEnd" class="hidden">
+    <div id="roundEndWinner"></div>
+    <small id="roundEndReason"></small>
+    <small id="roundEndCountdown"></small>
+  </div>
 
   <!-- In-game play/pause prompt: shown once connected to a lobby, whenever pointer lock is off. -->
   <div id="overlay" class="screen hidden">
@@ -261,6 +293,14 @@
         <input id="createNameInput" type="text" placeholder="Lobby name" maxlength="24" autocomplete="off" />
         <select id="createMapInput" title="Map"></select>
         <input id="createMaxInput" type="number" min="2" max="16" value="8" title="Max players" />
+      </div>
+      <div class="browserRow">
+        <select id="createModeInput" title="Game mode">
+          <option value="ffa">Free-For-All</option>
+          <option value="tdm">Team Deathmatch</option>
+        </select>
+        <input id="createScoreInput" type="number" min="1" max="200" value="30" title="Score limit (kills)" />
+        <input id="createTimeInput" type="number" min="1" max="60" value="10" title="Time limit (minutes)" />
         <button id="createBtn">CREATE</button>
       </div>
 
@@ -268,7 +308,7 @@
 
       <div id="lobbyListWrap">
         <table id="lobbyList">
-          <thead><tr><th>Lobby</th><th>Map</th><th>Players</th><th>Code</th></tr></thead>
+          <thead><tr><th>Lobby</th><th>Map</th><th>Mode</th><th>Players</th><th>Code</th></tr></thead>
           <tbody id="lobbyListBody"></tbody>
         </table>
         <div id="lobbyListEmpty">No lobbies yet — create one above.</div>

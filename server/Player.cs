@@ -34,6 +34,10 @@ public sealed class Player
     public int Kills;
     public int Deaths;
 
+    /// <summary>Team Deathmatch only: 0 = Red, 1 = Blue. Unused (always 0) in FFA.
+    /// Assigned once at join (see Lobby.AssignTeam) and kept for the connection's lifetime.</summary>
+    public int Team;
+
     // Combat state (owned by the tick loop).
     public float Health = 100f;
     public bool Alive = true;

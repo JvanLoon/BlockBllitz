@@ -4,7 +4,7 @@ using System.Text;
 namespace BlockBlitz.Server;
 
 /// <summary>DTO for the server browser list.</summary>
-public readonly record struct LobbySummary(string Code, string Name, int Count, int MaxPlayers, string MapId, string MapName);
+public readonly record struct LobbySummary(string Code, string Name, int Count, int MaxPlayers, string MapId, string MapName, string Mode);
 
 /// <summary>
 /// Owns every live <see cref="Lobby"/>: creates them on demand (one background tick loop
@@ -19,6 +19,14 @@ public sealed class LobbyManager : BackgroundService
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(5);
     private const string CodeChars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O/1/I/L — easy to read aloud
     private const int CodeLength = 5;
+
+    // Match settings a creator can tune, clamped to sane ranges server-side.
+    private const int DefaultScoreLimit = 30;
+    private const int MinScoreLimit = 1;
+    private const int MaxScoreLimit = 200;
+    private const int DefaultTimeLimitSec = 600; // 10 minutes
+    private const int MinTimeLimitSec = 60;
+    private const int MaxTimeLimitSec = 3600;
 
     private sealed class Entry
     {
@@ -41,18 +49,21 @@ public sealed class LobbyManager : BackgroundService
     }
 
     /// <summary>Creates and starts a new lobby, or returns null if the server is at its lobby cap.</summary>
-    public Lobby? CreateLobby(string? requestedName, int requestedMaxPlayers, string? mapId)
+    public Lobby? CreateLobby(string? requestedName, int requestedMaxPlayers, string? mapId, string? modeStr, int requestedScoreLimit, int requestedTimeLimitSec)
     {
         if (_lobbies.Count >= MaxLobbies) return null;
 
         var name = Sanitize(requestedName);
         if (name.Length == 0) name = "Lobby";
         var maxPlayers = Math.Clamp(requestedMaxPlayers, MinPlayers, _maxPlayersCap);
+        var mode = ParseMode(modeStr);
+        var scoreLimit = Math.Clamp(requestedScoreLimit <= 0 ? DefaultScoreLimit : requestedScoreLimit, MinScoreLimit, MaxScoreLimit);
+        var timeLimitSec = Math.Clamp(requestedTimeLimitSec <= 0 ? DefaultTimeLimitSec : requestedTimeLimitSec, MinTimeLimitSec, MaxTimeLimitSec);
 
         var code = GenerateCode();
         if (code is null) return null; // exhausted attempts (extremely unlikely at 32^5 codes)
 
-        return StartLobby(code, name, maxPlayers, Maps.Get(mapId).Id, permanent: false);
+        return StartLobby(code, name, maxPlayers, Maps.Get(mapId).Id, mode, scoreLimit, timeLimitSec, permanent: false);
     }
 
     /// <summary>
@@ -60,12 +71,16 @@ public sealed class LobbyManager : BackgroundService
     /// once at startup for the default public arena. Unlike <see cref="CreateLobby"/>, the
     /// caller picks the join code (so it can be a short, memorable, documented constant).
     /// </summary>
-    public Lobby CreateManagedLobby(string code, string name, string mapId, int? maxPlayers = null) =>
-        StartLobby(code, name, maxPlayers ?? _maxPlayersCap, mapId, permanent: true);
+    public Lobby CreateManagedLobby(string code, string name, string mapId, int? maxPlayers = null,
+        GameMode mode = GameMode.Ffa, int scoreLimit = 40, int timeLimitSec = 900) =>
+        StartLobby(code, name, maxPlayers ?? _maxPlayersCap, mapId, mode, scoreLimit, timeLimitSec, permanent: true);
 
-    private Lobby StartLobby(string code, string name, int maxPlayers, string mapId, bool permanent)
+    private static GameMode ParseMode(string? modeStr) =>
+        string.Equals(modeStr, "tdm", StringComparison.OrdinalIgnoreCase) ? GameMode.Tdm : GameMode.Ffa;
+
+    private Lobby StartLobby(string code, string name, int maxPlayers, string mapId, GameMode mode, int scoreLimit, int timeLimitSec, bool permanent)
     {
-        var lobby = new Lobby(code, name, maxPlayers, mapId, _loggerFactory.CreateLogger($"Lobby[{code}]"));
+        var lobby = new Lobby(code, name, maxPlayers, mapId, mode, scoreLimit, timeLimitSec, _loggerFactory.CreateLogger($"Lobby[{code}]"));
         var cts = new CancellationTokenSource();
         _lobbies[code] = new Entry { Lobby = lobby, Cts = cts, Permanent = permanent };
 
@@ -89,7 +104,8 @@ public sealed class LobbyManager : BackgroundService
     /// <summary>Snapshot of every live lobby, for the server browser.</summary>
     public LobbySummary[] ListLobbies() =>
         _lobbies.Values
-            .Select(e => new LobbySummary(e.Lobby.Code, e.Lobby.Name, e.Lobby.PlayerCount, e.Lobby.MaxPlayers, e.Lobby.MapId, e.Lobby.MapName))
+            .Select(e => new LobbySummary(e.Lobby.Code, e.Lobby.Name, e.Lobby.PlayerCount, e.Lobby.MaxPlayers, e.Lobby.MapId, e.Lobby.MapName,
+                e.Lobby.Mode == GameMode.Tdm ? "tdm" : "ffa"))
             .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 

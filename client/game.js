@@ -248,13 +248,19 @@ function startGame(code, name) {
   // Simple humanoid silhouette (torso + head + arms), proportioned from PLAYER_HEIGHT so it
   // stays exactly as tall as the server's hitbox (and — per design — the eye/viewmodel
   // height), with the root at the player's feet (matches the server's Y convention).
-  function makePlayerBox(id) {
+  function makePlayerBox(id, team) {
     const root = new BABYLON.TransformNode("p_" + id, scene);
 
-    // Deterministic-ish color from the id so each player looks distinct.
-    let h = 0;
-    for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) & 0xffff;
-    const col = BABYLON.Color3.FromHSV((h % 360), 0.6, 0.95);
+    // TDM: fixed team color so allies/enemies read at a glance. FFA: a deterministic-ish
+    // color from the id so each player still looks distinct from everyone else.
+    let col;
+    if (gameMode === "tdm") {
+      col = team === 1 ? new BABYLON.Color3(0.35, 0.55, 1.0) : new BABYLON.Color3(1.0, 0.35, 0.35);
+    } else {
+      let h = 0;
+      for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) & 0xffff;
+      col = BABYLON.Color3.FromHSV((h % 360), 0.6, 0.95);
+    }
     const mat = new BABYLON.StandardMaterial("pmat_" + id, scene);
     mat.diffuseColor = col;
     mat.emissiveColor = col.scale(0.35);
@@ -310,6 +316,11 @@ function startGame(code, name) {
   const weaponNameEl = document.getElementById("weaponName");
   const scoreboard = document.getElementById("scoreboard");
   const scoreboardBody = scoreboard.querySelector("tbody");
+  const matchHud = document.getElementById("matchHud");
+  const roundEnd = document.getElementById("roundEnd");
+  const roundEndWinner = document.getElementById("roundEndWinner");
+  const roundEndReason = document.getElementById("roundEndReason");
+  const roundEndCountdown = document.getElementById("roundEndCountdown");
   const connIcon = document.getElementById("connIcon");
   const disconnectScreen = document.getElementById("disconnectScreen");
   const disconnectLobbyBtn = document.getElementById("disconnectLobbyBtn");
@@ -328,6 +339,40 @@ function startGame(code, name) {
   let latestPlayers = [];  // last state snapshot, for the scoreboard
   let lastShotAt = 0;      // cosmetic tracer cadence (ms)
   const FIRE_MS = 120;     // fallback cadence before weaponDefs arrives
+
+  // ---- Game mode / match state ------------------------------------------------
+
+  let gameMode = "ffa";      // "ffa" | "tdm", from welcome
+  let scoreLimit = 30;       // from welcome
+  let timeLimitSec = 600;    // from welcome
+  let myTeam = 0;            // TDM only: 0 = Red, 1 = Blue
+  let matchPhase = "playing"; // "playing" | "ended"
+  let matchStartTick = 0;
+  let matchEndTick = 0;
+  let resultsDelaySec = 8;
+  let teamKills = [0, 0];
+  let matchWinner = null;    // {kind, id, name, team, reason} | null
+  // The server only tells us its tick counter inside binary state broadcasts, which are
+  // skipped entirely while idle (delta compression) — so the round clock is estimated
+  // forward from the last known (tick, wall-clock) pair instead of needing a fresh message
+  // every frame, the same "trust the last sample, extrapolate locally" trick prediction uses.
+  let lastKnownTick = 0;
+  let lastKnownTickAtPerf = 0;
+
+  function estimatedServerTick() {
+    return lastKnownTick + ((performance.now() - lastKnownTickAtPerf) / 1000) * tickRate;
+  }
+
+  function matchRemainingSec() {
+    return Math.max(0, timeLimitSec - (estimatedServerTick() - matchStartTick) / tickRate);
+  }
+
+  function formatClock(sec) {
+    sec = Math.ceil(sec);
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s.toString().padStart(2, "0")}`;
+  }
 
   // ---- Prediction / interpolation state -------------------------------------
 
@@ -388,17 +433,34 @@ function startGame(code, name) {
     scoreboard.classList.add("hidden");
   });
 
+  function scoreboardRow(p) {
+    const tr = document.createElement("tr");
+    if (p.id === myId) tr.className = "me";
+    const name = document.createElement("td"); name.textContent = p.name || p.id;
+    const k = document.createElement("td"); k.className = "c k"; k.textContent = p.kills;
+    const d = document.createElement("td"); d.className = "c d"; d.textContent = p.deaths;
+    tr.append(name, k, d);
+    return tr;
+  }
+
   function renderScoreboard() {
-    const rows = [...latestPlayers].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
     scoreboardBody.innerHTML = "";
-    for (const p of rows) {
-      const tr = document.createElement("tr");
-      if (p.id === myId) tr.className = "me";
-      const name = document.createElement("td"); name.textContent = p.name || p.id;
-      const k = document.createElement("td"); k.className = "c k"; k.textContent = p.kills;
-      const d = document.createElement("td"); d.className = "c d"; d.textContent = p.deaths;
-      tr.append(name, k, d);
-      scoreboardBody.appendChild(tr);
+    if (gameMode === "tdm") {
+      for (let team = 0; team < 2; team++) {
+        const header = document.createElement("tr");
+        header.className = "teamHeader " + (team === 0 ? "red" : "blue");
+        const th = document.createElement("td");
+        th.colSpan = 3;
+        th.textContent = `${team === 0 ? "RED" : "BLUE"} — ${teamKills[team]}`;
+        header.appendChild(th);
+        scoreboardBody.appendChild(header);
+
+        const rows = latestPlayers.filter((p) => p.team === team).sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+        for (const p of rows) scoreboardBody.appendChild(scoreboardRow(p));
+      }
+    } else {
+      const rows = [...latestPlayers].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+      for (const p of rows) scoreboardBody.appendChild(scoreboardRow(p));
     }
   }
 
@@ -559,6 +621,15 @@ function startGame(code, name) {
       if (msg.playerHeight) PLAYER_HEIGHT = msg.playerHeight;
       if (msg.arenaHalf) ARENA_HALF = msg.arenaHalf;
 
+      gameMode = msg.mode === "tdm" ? "tdm" : "ffa";
+      scoreLimit = msg.scoreLimit || scoreLimit;
+      timeLimitSec = msg.timeLimitSec || timeLimitSec;
+      matchStartTick = msg.matchStartTick || 0;
+      myTeam = msg.team || 0;
+      lastKnownTick = matchStartTick;
+      lastKnownTickAtPerf = performance.now();
+      matchHud.classList.remove("hidden");
+
       buildGround(ARENA_HALF);
       buildPillars(ARENA_HALF);
 
@@ -582,6 +653,8 @@ function startGame(code, name) {
       }, 1500);
     } else if (msg.type === "roster") {
       applyRoster(msg);
+    } else if (msg.type === "matchState") {
+      applyMatchState(msg);
     } else if (msg.type === "hit") {
       showHitmarker();
     } else if (msg.type === "pong") {
@@ -695,6 +768,9 @@ function startGame(code, name) {
     const pickupByte = dv.getUint8(off); off += 1;
     const count = dv.getUint16(off, true); off += 2;
 
+    lastKnownTick = tick;
+    lastKnownTickAtPerf = performance.now();
+
     for (let i = 0; i < count; i++) {
       const id = textDecoder.decode(new Uint8Array(buf, off, 8)); off += 8;
       const flags = dv.getUint8(off); off += 1;
@@ -719,7 +795,7 @@ function startGame(code, name) {
       // snapshots that still reference a previous record stay frozen/correct.
       playerStates.set(id, {
         id, x, y, z, vy, yaw, pitch, hp,
-        alive: !!(flags & 1), reloading: !!(flags & 2),
+        alive: !!(flags & 1), reloading: !!(flags & 2), team: (flags & 4) ? 1 : 0,
         ammo, weapon, owned, kills, deaths, seq,
         name: rosterNames.get(id) || "",
       });
@@ -750,6 +826,35 @@ function startGame(code, name) {
       others.delete(id);
       tags.get(id)?.remove();
       tags.delete(id);
+    }
+  }
+
+  /// Round state: current phase, TDM team score, and (once ended) the winner. Event-driven —
+  /// resent by the server only when something actually changed — so this also re-anchors the
+  /// local tick estimate used for the round clock.
+  function applyMatchState(msg) {
+    matchPhase = msg.phase;
+    matchStartTick = msg.matchStartTick;
+    matchEndTick = msg.matchEndTick;
+    resultsDelaySec = msg.resultsDelaySec || resultsDelaySec;
+    teamKills = msg.teamKills || [0, 0];
+    matchWinner = msg.winner || null;
+
+    if (matchPhase === "ended" && matchWinner) {
+      roundEndReason.textContent = matchWinner.reason === "time" ? "Time's up" : "Score limit reached";
+      roundEndWinner.className = "";
+      if (matchWinner.kind === "draw") {
+        roundEndWinner.textContent = "DRAW";
+        roundEndWinner.classList.add("draw");
+      } else if (matchWinner.kind === "team") {
+        roundEndWinner.textContent = (matchWinner.team === 0 ? "RED" : "BLUE") + " TEAM WINS";
+        roundEndWinner.classList.add(matchWinner.team === 0 ? "red" : "blue");
+      } else {
+        roundEndWinner.textContent = `${matchWinner.name || "?"} WINS`;
+      }
+      roundEnd.classList.remove("hidden");
+    } else {
+      roundEnd.classList.add("hidden");
     }
   }
 
@@ -785,7 +890,7 @@ function startGame(code, name) {
         continue;
       }
       // Ensure a mesh + name tag exist; positioning happens during interpolation.
-      if (!others.has(p.id)) others.set(p.id, makePlayerBox(p.id));
+      if (!others.has(p.id)) others.set(p.id, makePlayerBox(p.id, p.team));
       const mesh = others.get(p.id);
       if (mesh.heldWeapon !== p.weapon && WEAPON_KINDS[p.weapon]) {
         mesh.heldWeapon = p.weapon;
@@ -983,10 +1088,26 @@ function startGame(code, name) {
     scene.render();
     updateNametags();
     updateConnStatus();
+    updateMatchHud();
 
     hud.textContent =
       `${connected ? "online" : "offline"} · ${others.size + (myId ? 1 : 0)} players · ${engine.getFps().toFixed(0)} fps`;
   });
+
+  function updateMatchHud() {
+    if (matchHud.classList.contains("hidden")) return;
+    const clock = formatClock(matchRemainingSec());
+    if (gameMode === "tdm") {
+      matchHud.innerHTML = `TDM · <span class="red">RED ${teamKills[0]}</span> — <span class="blue">${teamKills[1]} BLUE</span> · first to ${scoreLimit} · ${clock}`;
+    } else {
+      matchHud.textContent = `FFA · first to ${scoreLimit} kills · ${clock}`;
+    }
+
+    if (matchPhase === "ended") {
+      const untilReset = Math.max(0, resultsDelaySec - (estimatedServerTick() - matchEndTick) / tickRate);
+      roundEndCountdown.textContent = `Next round in ${Math.ceil(untilReset)}s…`;
+    }
+  }
 
   // Render other players ~INTERP_DELAY in the past, sliding between the two snapshots that
   // straddle that moment. Also computes the render tick we send for lag compensation.
