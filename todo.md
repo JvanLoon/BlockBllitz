@@ -106,7 +106,9 @@ bolt-on later instead of a rewrite.
       `buildWeaponMesh`) so it's obvious what's on offer. Picking one up marks it
       unavailable for 25s (`server/Lobby.cs`); ownership persists across respawns; the
       server rejects switching to an unowned weapon. Keys are now 1-5 (knife first).
-- [ ] Game modes (TDM, FFA, rounds)
+- [ ] Game modes (TDM, FFA, rounds) — start simple: a score-limited FFA (first to N kills,
+      or a timed round), with a winner screen and reset. Turns endless-respawn FFA into an
+      actual match with a start/end.
 - [x] Simple lobby / room codes for private matches — on load: pick a name, then a server
       browser (`client/lobby.js`). Create a lobby (name + max players up to 16) with a
       Create button; it appears in everyone's browser list (polled `GET /api/lobbies`) and
@@ -161,4 +163,21 @@ bolt-on later instead of a rewrite.
       during testing. Verified end-to-end headlessly: killing the server process mid-game
       shows the red icon + disabled button + hint; restarting it re-enables the button
       without a page reload; clicking "Leave lobby" normally never triggers the takeover.
+- [ ] Map creator — standalone HTML tool (same style as the client: Babylon via CDN, no
+      build step), reusing the game's existing box-rendering code for a live 3D preview.
+      Simple first version: click the ground to place a square (box) obstacle, a small
+      menu to change its shape (width/depth/height, ...), and drag/move it around the
+      scene. Later: spawn points, weapon pickups, JSON export matching `MapDef` (see
+      `server/Maps.cs`), server auto-loads a `maps/` folder at startup so new files show
+      up in `GET /api/maps` without a rebuild, Docker volume/bake for `maps/`. Maps stay
+      small hand-editable JSON checked into git — no binary assets/pipeline, consistent
+      with [[project_no_assets]]. Possible later phase: make player/weapon models
+      data-driven (JSON list of primitives with parenting) so the same interpreter
+      renders both the live game and the creator tool's preview — bigger effort, only
+      after the map tool's pattern is proven.
+- [ ] Kill feed — small "Alice killed Bob (Rifle)" text, top-right or similar, briefly on
+      each kill. Server already logs/tracks kills; mostly client HUD + one new broadcast.
+- [ ] Positional/3D audio — gunshots/footsteps currently play at flat volume regardless of
+      direction/distance; spatializing them (Babylon's audio engine supports this) would be
+      a meaningfully bigger feel upgrade than it sounds, especially with jump/verticality.
 - [ ] Spectator mode
