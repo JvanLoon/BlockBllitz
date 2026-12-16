@@ -781,6 +781,61 @@ function importBuiltin(key) {
   loadMapData(JSON.parse(JSON.stringify(src)));
 }
 
+// ---- "Maps on disk": list the raw map JSON from a running game server ----
+//
+// The editor can't read the disk directly, so it asks the game server (which owns
+// MAPS_PATH) for every maps/*.json via GET /api/maps/raw (CORS-enabled). After saving a
+// map into maps/, restart the server (so MapLoader picks it up) and hit Refresh — it
+// shows up in this list and can be opened like any other map.
+
+const SERVER_URL_KEY = "bb-editor-server-url";
+const serverUrlEl = document.getElementById("server-url");
+const serverMapsEl = document.getElementById("server-maps");
+serverUrlEl.value = localStorage.getItem(SERVER_URL_KEY) || "http://localhost:8080";
+
+async function loadServerMaps() {
+  const url = serverUrlEl.value.trim().replace(/\/+$/, "");
+  localStorage.setItem(SERVER_URL_KEY, url);
+  serverMapsEl.innerHTML = '<div class="empty">Loading…</div>';
+  let list;
+  try {
+    const res = await fetch(`${url}/api/maps/raw`, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    list = await res.json();
+    if (!Array.isArray(list)) throw new Error("unexpected response");
+  } catch (err) {
+    serverMapsEl.innerHTML = "";
+    const msg = document.createElement("div");
+    msg.className = "empty";
+    msg.textContent = `Server unreachable (${err.message}). Start it (dotnet run in server/) and hit Refresh.`;
+    serverMapsEl.appendChild(msg);
+    return;
+  }
+  serverMapsEl.innerHTML = "";
+  if (!list.length) {
+    serverMapsEl.innerHTML = '<div class="empty">No map files on the server.</div>';
+    return;
+  }
+  for (const m of list) {
+    const btn = document.createElement("button");
+    const b = document.createElement("b");
+    b.textContent = m.name || m.id || "Untitled";
+    const s = document.createElement("small");
+    const count = (Array.isArray(m.blocks) ? m.blocks.length : 0) + (Array.isArray(m.stairs) ? m.stairs.length : 0);
+    s.textContent = `${m.id || "?"} · ${count} blocks/stairs`;
+    btn.append(b, s);
+    btn.title = "Open this map in the editor";
+    btn.addEventListener("click", () => {
+      if (undoStack.length && !confirm(`Open "${m.name || m.id}"? Unsaved changes to the current map are lost.`)) return;
+      loadMapData(JSON.parse(JSON.stringify(m)));
+    });
+    serverMapsEl.appendChild(btn);
+  }
+}
+
+document.getElementById("btn-refresh-maps").addEventListener("click", loadServerMaps);
+serverUrlEl.addEventListener("keydown", e => { if (e.key === "Enter") loadServerMaps(); });
+
 const chkSnap = document.getElementById("chk-snap");
 const selSnapStep = document.getElementById("sel-snapstep");
 chkSnap.addEventListener("change", () => { snapOn = chkSnap.checked; updateSnapStatus(); });
@@ -1142,6 +1197,7 @@ buildMapSettings();
 setTool("select");
 updateSnapStatus();
 loadMapData(blankMap());
+loadServerMaps();
 
 camera.radius = map.arenaHalf * 2.2;
 

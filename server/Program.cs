@@ -43,6 +43,26 @@ app.MapGet("/api/lobbies", (LobbyManager manager) => Results.Json(manager.ListLo
 
 app.MapGet("/api/maps", () => Results.Json(Maps.All.Select(m => new { id = m.Id, name = m.Name }), jsonOpts));
 
+// Raw map JSON files, verbatim, for the standalone editor (editor/) which runs on its own
+// origin (e.g. http://localhost:8090) and needs CORS to read them. Malformed files are
+// skipped, same as MapLoader. This is the editor's "maps on disk" list — anything you
+// save into maps/ shows up here after a server restart.
+app.MapGet("/api/maps/raw", async (HttpContext context) =>
+{
+    context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+    var result = new List<JsonElement>();
+    try
+    {
+        foreach (var path in Directory.EnumerateFiles(mapsPath, "*.json").OrderBy(f => f, StringComparer.Ordinal))
+        {
+            try { result.Add(JsonDocument.Parse(await File.ReadAllTextAsync(path)).RootElement); }
+            catch (JsonException) { /* skip malformed files */ }
+        }
+    }
+    catch (DirectoryNotFoundException) { /* no maps dir: empty list */ }
+    return Results.Json(result);
+});
+
 app.MapPost("/api/lobbies", async (HttpRequest req, LobbyManager manager) =>
 {
     CreateLobbyRequest? body;

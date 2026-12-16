@@ -39,6 +39,11 @@
     <button class="tool" data-tool="spawn" title="Place a player spawn (P)">⚑ Spawn</button>
     <button class="tool danger" data-tool="delete" title="Click objects to delete them (X)">✕ Delete</button>
     <div class="tool-sep"></div>
+    <div class="tool-label">Maps on disk</div>
+    <input id="server-url" type="text" spellcheck="false" title="Game server address whose maps/ folder to list">
+    <div id="server-maps"><div class="empty">—</div></div>
+    <button id="btn-refresh-maps" title="Reload the list of maps from the server">↻ Refresh</button>
+    <div class="tool-sep"></div>
     <div class="tool-label">Import built-in</div>
     <button id="btn-import-classic">Classic</button>
     <button id="btn-import-towers">Towers</button>

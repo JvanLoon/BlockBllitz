@@ -60,6 +60,15 @@ server at load time (and by the editor's renderer for preview). Note: walking up
 smoothly without jumping (a `StepHeight` step-up) is a planned game change — see Phase 2 of
 the plan; until then, stairs are climbable by jumping.
 
+## Maps on disk
+
+The left toolbar lists every `maps/*.json` from a running game server (fetched from
+`GET /api/maps/raw`, CORS-enabled — the server address is configurable and remembered).
+Click a map to open it; **↻ Refresh** re-reads the list. The server reads `maps/` at
+startup, so after dropping a saved map into `maps/`, restart the server (or it won't see
+the file yet) and hit Refresh. If no server is running, the list shows a hint — the
+"Import built-in" buttons still work offline.
+
 ## Files
 
 - `index.html` / `editor.css` / `editor.js` — the tool itself (Babylon.js from CDN, no build step)

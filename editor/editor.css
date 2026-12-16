@@ -49,7 +49,7 @@ button.danger:hover { background: #5a2330; border-color: #a04050; }
 #main { display: flex; flex: 1 1 auto; min-height: 0; }
 
 #toolbar {
-  flex: 0 0 120px;
+  flex: 0 0 160px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -60,6 +60,12 @@ button.danger:hover { background: #5a2330; border-color: #a04050; }
 }
 #toolbar button { text-align: left; }
 .tool-sep { height: 1px; background: #2a3349; margin: 8px 0; }
+#server-url { width: 100%; font-size: 11px; padding: 2px 6px; margin-bottom: 4px; }
+#server-maps { display: flex; flex-direction: column; gap: 3px; }
+#server-maps button { text-align: left; font-size: 12px; padding: 3px 6px; }
+#server-maps button b { display: block; color: #dce6f8; }
+#server-maps button small { display: block; color: #5d6b85; font-size: 10px; }
+#server-maps .empty { font-size: 11px; padding: 2px 0; }
 .tool-label { color: #5d6b85; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
 
 #viewport-wrap { flex: 1 1 auto; position: relative; min-width: 0; }
