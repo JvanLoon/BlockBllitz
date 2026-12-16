@@ -26,13 +26,13 @@ public sealed class MapDef
     public required WeaponPickup[] WeaponPickups { get; init; }
 }
 
-/// <summary>Registry of every map the server can host a lobby on. The built-ins below are
-/// always present; <see cref="MapLoader"/> appends any valid JSON maps found in MAPS_PATH
-/// at startup, so new maps need no code change or rebuild.</summary>
+/// <summary>Registry of every map the server can host a lobby on. Classic is the only
+/// hardcoded map (the always-on public lobby depends on it); <see cref="MapLoader"/>
+/// appends any valid JSON maps found in MAPS_PATH at startup, so new maps need no code
+/// change or rebuild.</summary>
 public static class Maps
 {
     public const string ClassicId = "classic";
-    public const string TowersId = "towers";
 
     /// <summary>The original arena: a few cover blocks around a central wall. Always the
     /// public lobby's map.</summary>
@@ -72,42 +72,12 @@ public static class Maps
         },
     };
 
-    /// <summary>4x the linear size of Classic: a tower in each corner (tall, solid — pure
-    /// cover/sightline blockers) and one climbable house in the middle whose roof a jump can
-    /// reach (house height 1.8, comfortably under a standing jump's ~2.08 apex — see Lobby's
-    /// Gravity/JumpSpeed).</summary>
-    public static readonly MapDef Towers = new()
-    {
-        Id = TowersId,
-        Name = "Towers & House",
-        ArenaHalf = 79f, // arena floor is 160 x 160
+    // "Towers & House" used to be a C# built-in. It now lives in maps/towers.json so it can
+    // be edited in the map editor without a rebuild — and so saving it from the editor
+    // doesn't collide with a hardcoded duplicate id (MapLoader skips files whose id is
+    // already registered).
 
-        Obstacles = new Obstacle[]
-        {
-            new(-65f, -65f, 2.5f, 2.5f, 12f),
-            new( 65f, -65f, 2.5f, 2.5f, 12f),
-            new(-65f,  65f, 2.5f, 2.5f, 12f),
-            new( 65f,  65f, 2.5f, 2.5f, 12f),
-            // Simple house in the middle — climbable, so a jump lands you on the roof.
-            new(0f, 0f, 5f, 5f, 1.8f, Climbable: true),
-        },
-
-        SpawnPoints = new (float, float)[]
-        {
-            (-60f, -60f), (60f, -60f), (-60f, 60f), (60f, 60f),
-            (0f, -64f), (0f, 64f), (-64f, 0f), (64f, 0f),
-        },
-
-        WeaponPickups = new WeaponPickup[]
-        {
-            new(-24f, 0f, Weapons.Pistol),
-            new(24f, 0f, Weapons.Shotgun),
-            new(0f, -24f, Weapons.Smg),
-            new(0f, 24f, Weapons.Rifle),
-        },
-    };
-
-    public static readonly List<MapDef> All = new() { Classic, Towers };
+    public static readonly List<MapDef> All = new() { Classic };
 
     public static MapDef Get(string? id) =>
         All.Find(m => m.Id == id) ?? Classic;

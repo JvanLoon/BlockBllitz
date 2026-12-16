@@ -109,6 +109,31 @@ button.danger:hover { background: #5a2330; border-color: #a04050; }
 #warnings li:hover { background: #3a3019; }
 #warnings li.empty { background: none; border: none; cursor: default; color: #4a5570; }
 
+/* ---- save dialog ---- */
+.modal { position: fixed; inset: 0; background: rgba(4, 6, 12, 0.65); display: flex; align-items: center; justify-content: center; z-index: 20; }
+.modal.hidden { display: none; }
+.modal-box {
+  background: #151b2b;
+  border: 1px solid #2c3550;
+  border-radius: 8px;
+  padding: 16px 18px;
+  width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6);
+}
+.modal-box h3 { margin: 0 0 2px; color: #e8eefc; font-size: 14px; }
+.modal-box label { display: flex; flex-direction: column; gap: 3px; color: #8fa3c8; font-size: 11px; }
+.modal-box label input { width: 100%; padding: 5px 8px; font-size: 13px; }
+.modal-box code { color: #a8b8d8; }
+#save-issues { font-size: 12px; }
+#save-issues.ok { color: #57c785; }
+#save-issues.warn { color: #e8b64c; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+#save-confirm.primary { background: #2e4a8f; border-color: #4a6fc4; color: #fff; }
+#save-confirm.primary:hover { background: #3a5aa8; }
+
 /* ---- status bar ---- */
 #statusbar {
   display: flex;

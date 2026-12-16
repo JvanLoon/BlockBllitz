@@ -397,6 +397,48 @@ function updateGhost(cx, cy) {
   ghostRoot.position.set(snapVal(pt.x), 0, snapVal(pt.z));
 }
 
+// --------------------------------------------------- neighbour edge snapping --
+//
+// While dragging blocks/stairs with snap on, the edges (and centres) of nearby objects also
+// act as snap targets, so walls line up flush when building little houses. Hold Alt while
+// dragging to bypass this for that drag (plain grid snap only).
+
+const EDGE_SNAP_DIST = 0.6;
+
+function extentsOf(type, o) {
+  if (type === "blocks") return { hx: o.w / 2, hz: o.d / 2 };
+  if (type === "stairs") return stairHalfExtents(o);
+  return null;
+}
+
+function snapWithEdges(type, obj, px, pz) {
+  let x = snapVal(px), z = snapVal(pz);
+  if (!snapOn) return { x, z };
+  const me = extentsOf(type, obj);
+  if (!me) return { x, z };
+  const others = [];
+  for (const o of map.blocks) if (o !== obj) others.push({ o, e: extentsOf("blocks", o) });
+  for (const o of map.stairs) if (o !== obj) others.push({ o, e: extentsOf("stairs", o) });
+  let bestX = x, bestXD = EDGE_SNAP_DIST;
+  let bestZ = z, bestZD = EDGE_SNAP_DIST;
+  for (const { o, e } of others) {
+    // Align my left/right edge (x) or front/back edge (z) to their edges or centre.
+    for (const c of [o.x - e.hx, o.x, o.x + e.hx]) {
+      for (const cand of [c + me.hx, c - me.hx]) {
+        const d = Math.abs(cand - x);
+        if (d > 0 && d < bestXD) { bestXD = d; bestX = cand; }
+      }
+    }
+    for (const c of [o.z - e.hz, o.z, o.z + e.hz]) {
+      for (const cand of [c + me.hz, c - me.hz]) {
+        const d = Math.abs(cand - z);
+        if (d > 0 && d < bestZD) { bestZD = d; bestZ = cand; }
+      }
+    }
+  }
+  return { x: bestX, z: bestZ };
+}
+
 // ----------------------------------------------------- place / edit actions --
 
 function pushUndo(snap) {
@@ -426,6 +468,17 @@ function deleteObject(hit) {
 }
 
 function deleteSelected() { if (selected) deleteObject(selected); }
+
+// Toggle climbable on the selected block (hotkey C). Climbable = brown, and in-game you
+// can stand/walk on top of it; solid grey blocks are pure cover you bump into.
+function toggleClimbable() {
+  if (!selected || selected.type !== "blocks") return;
+  pushUndo(serialize(map));
+  selected.obj.climbable = !selected.obj.climbable;
+  rebuildObjects();
+  refreshProps();
+  changed();
+}
 
 function duplicateSelected() {
   if (!selected) return;
@@ -615,19 +668,64 @@ function runValidation() {
 
 // ----------------------------------------------------------- save / open --
 
-function saveMap() {
+// Save dialog: set the display name AND the file name before downloading, so the file
+// name always matches the JSON id (the id is derived from the file name). Saves still go
+// to the user's Downloads folder — drop the file into the server's maps/ directory.
+const saveModal = document.getElementById("save-modal");
+const saveNameEl = document.getElementById("save-name");
+const saveFileEl = document.getElementById("save-file");
+
+function saveMap() { openSaveDialog(); }
+
+function openSaveDialog() {
   runValidation();
-  if (issues.length && !confirm(`${issues.length} validation issue(s) found. Save anyway?`)) return;
+  saveNameEl.value = map.name;
+  saveFileEl.value = `${map.id || "map"}.json`;
+  const el = document.getElementById("save-issues");
+  if (issues.length) {
+    el.textContent = `⚠ ${issues.length} validation issue(s) — you can still save.`;
+    el.className = "warn";
+  } else {
+    el.textContent = "✓ no validation issues";
+    el.className = "ok";
+  }
+  saveModal.classList.remove("hidden");
+  saveNameEl.focus();
+  saveNameEl.select();
+}
+
+function closeSaveDialog() { saveModal.classList.add("hidden"); }
+
+function confirmSave() {
+  const name = saveNameEl.value.trim() || "Untitled";
+  let file = saveFileEl.value.trim();
+  if (!file) file = "map.json";
+  if (!/\.json$/i.test(file)) file += ".json";
+  const id = file.replace(/\.json$/i, "").toLowerCase()
+                 .replace(/[^a-z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "") || "map";
+  map.name = name;
+  map.id = id;
+  syncMapSettings();
+
   const data = JSON.stringify(serialize(map), null, 2) + "\n";
   const blob = new Blob([data], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `${(map.id || "").trim() || "map"}.json`;
+  a.download = `${id}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  closeSaveDialog();
+  runValidation();
 }
+
+document.getElementById("save-cancel").addEventListener("click", closeSaveDialog);
+document.getElementById("save-confirm").addEventListener("click", confirmSave);
+for (const inp of [saveNameEl, saveFileEl]) {
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); confirmSave(); } });
+}
+saveModal.addEventListener("pointerdown", e => { if (e.target === saveModal) closeSaveDialog(); });
 
 const fileOpen = document.getElementById("file-open");
 fileOpen.addEventListener("change", () => {
@@ -940,7 +1038,10 @@ canvas.addEventListener("pointermove", e => {
   if (drag && ptrMoved) {
     if (pt) {
       drag.active = true;
-      const nx = snapVal(pt.x), nz = snapVal(pt.z);
+      // Hold Alt while dragging to bypass neighbour edge-snapping (plain grid snap only).
+      const s = e.altKey ? { x: snapVal(pt.x), z: snapVal(pt.z) }
+                         : snapWithEdges(drag.type, drag.obj, pt.x, pt.z);
+      const nx = s.x, nz = s.z;
       moveObjectMeshes(drag.obj, nx - drag.obj.x, nz - drag.obj.z);
       drag.obj.x = nx;
       drag.obj.z = nz;
@@ -994,6 +1095,10 @@ canvas.addEventListener("wheel", e => {
 // ---------------------------------------------------------------- keyboard --
 
 window.addEventListener("keydown", e => {
+  if (!saveModal.classList.contains("hidden")) {
+    if (e.key === "Escape") { e.preventDefault(); closeSaveDialog(); }
+    return; // the dialog's inputs handle their own keys (Enter saves)
+  }
   const tag = (e.target.tagName || "").toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
 
@@ -1025,6 +1130,7 @@ window.addEventListener("keydown", e => {
         case "g": chkSnap.checked = !chkSnap.checked; snapOn = chkSnap.checked; updateSnapStatus(); break;
         case "t": toggleTopDown(); break;
         case "r": rotateSelected(); break;
+        case "c": toggleClimbable(); break;
       }
     }
   }

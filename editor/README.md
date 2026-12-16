@@ -30,17 +30,27 @@ in most browsers, but a local server is recommended.
 | Grid snap toggle / size | `G` / dropdown in the top bar (0.25 / 0.5 / 1) |
 | Nudge selected | arrow keys (one grid step) |
 | Rotate selected | `R` (stairs cycle facing N→E→S→W; blocks swap w/d) |
+| Toggle climbable on selected block | `C` — climbable blocks (brown) can be stood/walked on in game; solid grey blocks are cover you bump into |
+| Disable neighbour edge-snapping while dragging | hold `Alt` during the drag |
 | Duplicate | `Ctrl+D` |
 | Delete | `Del` / `Backspace`, or the Delete tool |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) |
 | Save / open | `Ctrl+S` / `Ctrl+O`, or the top bar |
 
-Resize via the properties panel on the right; drag selected objects with the left mouse button.
+Resize via the properties panel on the right; drag selected objects with the left mouse
+button. With snapping on, dragging a block/stair near another one also snaps flush to its
+edges/centre (handy for lining up house walls) — hold `Alt` while dragging for plain grid
+snapping.
 
 ## Map file format
 
-Save downloads `<id>.json`; drop it into the server's `maps/` directory (env `MAPS_PATH`,
+Save opens a dialog where you set the **map name** (shown in the server browser) and the
+**file name** — the JSON `id` is set from the file name, so they always match. The file
+downloads as `<name>.json`; drop it into the server's `maps/` directory (env `MAPS_PATH`,
 default `maps/`) and restart — it shows up in the create-lobby map dropdown automatically.
+Note: "Towers & House" is a JSON map now (`maps/towers.json`), editable like any other;
+only Classic is still hardcoded in C# (the public lobby needs it), so saving an editor map
+with the id `classic` will be skipped by the server as a duplicate.
 See `server/MapLoader.cs` for the exact schema and validation rules. The editor runs the same
 checks live and lists warnings in the side panel (click a warning to select the offending
 object). Saving still works with warnings.
