@@ -185,18 +185,28 @@ bolt-on later instead of a rewrite.
       during testing. Verified end-to-end headlessly: killing the server process mid-game
       shows the red icon + disabled button + hint; restarting it re-enables the button
       without a page reload; clicking "Leave lobby" normally never triggers the takeover.
-- [ ] Map creator — standalone HTML tool (same style as the client: Babylon via CDN, no
-      build step), reusing the game's existing box-rendering code for a live 3D preview.
-      Simple first version: click the ground to place a square (box) obstacle, a small
-      menu to change its shape (width/depth/height, ...), and drag/move it around the
-      scene. Later: spawn points, weapon pickups, JSON export matching `MapDef` (see
-      `server/Maps.cs`), server auto-loads a `maps/` folder at startup so new files show
-      up in `GET /api/maps` without a rebuild, Docker volume/bake for `maps/`. Maps stay
-      small hand-editable JSON checked into git — no binary assets/pipeline, consistent
-      with [[project_no_assets]]. Possible later phase: make player/weapon models
-      data-driven (JSON list of primitives with parenting) so the same interpreter
-      renders both the live game and the creator tool's preview — bigger effort, only
-      after the map tool's pattern is proven.
+- [ ] Map creator — spec: `docs/plans/map-editor.md` (this replaces the original sketch).
+      In progress on branch `feature/map-editor`:
+      - [x] Phase 1 — JSON map format + `server/MapLoader.cs`: reads `maps/*.json` at
+            startup (env `MAPS_PATH`, default `maps/`), validates, converts to `MapDef`
+            (stairs expand into climbable step boxes); bad files are logged and skipped,
+            never fatal. Sample `maps/training.json`; Docker bakes `maps/` + optional
+            volume mount. Verified: sample map loads and appears in `GET /api/maps`.
+      - [x] Phase 3 (v1) — standalone `editor/` tool (Babylon via CDN, no build step,
+            not served by the game server, excluded from the Docker image): place/select/
+            drag/delete blocks, stairs, weapon spawns and player spawns; orbit camera +
+            top-down ortho (`T`); grid snap (`G`, 0.25/0.5/1); rotate (`R`), duplicate
+            (`Ctrl+D`), undo/redo (`Ctrl+Z/Y`); properties panel; live validation with
+            clickable warnings; save/open map JSON; import built-in Classic/Towers.
+            Run: `npx http-server editor -p 8090` from the repo root.
+      - [ ] Phase 2 — stairs as a real game object: the JSON side is done (stairs expand
+            into climbable boxes at load), but the `StepHeight` step-up — which must be
+            mirrored exactly in `client/game.js` `simulateMovement` or prediction will
+            rubber-band — is not implemented yet, so placed stairs still need jumping.
+      - [ ] Phase 4 — nice-to-haves: playtest button, multi-select, gizmos, first-person
+            walk mode, mirror tool, TDM team spawns.
+      Maps stay small hand-editable JSON checked into git — no binary assets/pipeline,
+      consistent with [[project_no_assets]].
 - [x] Kill feed — top-right, briefly on each kill: "Killer WEAPON Victim", team-colored in
       TDM, own name highlighted. The server collects a `KillEvent` per kill inside `FireWeapon`
       (`server/Lobby.cs`) — killer/victim name, weapon name, both teams — and the tick loop

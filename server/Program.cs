@@ -12,6 +12,13 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<LobbyManager>());
 
 var app = builder.Build();
 
+// Load JSON maps from MAPS_PATH (env var or config; default ../maps locally, /app/maps in
+// Docker) before any lobby is created, so they show up in GET /api/maps. Bad files are
+// logged and skipped, never fatal.
+var mapsPath = builder.Configuration["MAPS_PATH"]
+    ?? Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "maps"));
+MapLoader.LoadAll(mapsPath, app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("MapLoader"));
+
 // Always-on public lobby: created once at startup, exempt from the empty-lobby sweep, so
 // there's always somewhere to play without needing to create a lobby first. Always the
 // original map.

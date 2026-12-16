@@ -18,8 +18,12 @@ WORKDIR /app
 COPY --from=build /publish ./
 # The static Babylon.js client, served by the server from CLIENT_PATH.
 COPY client/ /client/
+# JSON maps (see docs/plans/map-editor.md): baked in, plus an optional volume mount in
+# docker-compose for live additions without a rebuild.
+COPY maps/ /maps/
 
 ENV CLIENT_PATH=/client \
+    MAPS_PATH=/maps \
     ASPNETCORE_URLS=http://0.0.0.0:8080 \
     MaxPlayers=16
 

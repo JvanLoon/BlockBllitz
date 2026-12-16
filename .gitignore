@@ -13,3 +13,7 @@ obj/
 # OS
 Thumbs.db
 .DS_Store
+
+# Local tool caches (dotnet CLI writes these when HOME points at the repo)
+.dotnet/
+NuGet/

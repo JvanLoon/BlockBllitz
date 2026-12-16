@@ -9,6 +9,9 @@ services:
     environment:
       - ASPNETCORE_URLS=http://0.0.0.0:8080
       - MaxPlayers=16
+    # Optional: mount your own maps/ dir over the baked-in one to add maps without rebuilding.
+    # volumes:
+    #   - ./maps:/maps:ro
     # The server exposes GET /health for external checks.
 
   # --- Testing: Cloudflare "quick tunnel" — no account/token, no dashboard setup.

@@ -26,7 +26,9 @@ public sealed class MapDef
     public required WeaponPickup[] WeaponPickups { get; init; }
 }
 
-/// <summary>Registry of every map the server can host a lobby on.</summary>
+/// <summary>Registry of every map the server can host a lobby on. The built-ins below are
+/// always present; <see cref="MapLoader"/> appends any valid JSON maps found in MAPS_PATH
+/// at startup, so new maps need no code change or rebuild.</summary>
 public static class Maps
 {
     public const string ClassicId = "classic";
@@ -105,8 +107,8 @@ public static class Maps
         },
     };
 
-    public static readonly MapDef[] All = { Classic, Towers };
+    public static readonly List<MapDef> All = new() { Classic, Towers };
 
     public static MapDef Get(string? id) =>
-        Array.Find(All, m => m.Id == id) ?? Classic;
+        All.Find(m => m.Id == id) ?? Classic;
 }

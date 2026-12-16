@@ -6,3 +6,7 @@
 *.user
 todo.md
 README.md
+# The map editor is a standalone dev tool — never part of the game image (plan Phase 3).
+editor/
+docs/
+tools/

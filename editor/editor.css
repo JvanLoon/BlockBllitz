@@ -1,0 +1,123 @@
+/* BlockBlitz map editor — dark theme roughly matching the game client's look. */
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex;
+  flex-direction: column;
+  font: 13px/1.4 system-ui, "Segoe UI", sans-serif;
+  color: #cdd6e4;
+  background: #0b0e17;
+  user-select: none;
+  overflow: hidden;
+}
+
+button, select, input {
+  font: inherit;
+  color: inherit;
+  background: #1a2030;
+  border: 1px solid #2c3550;
+  border-radius: 4px;
+  padding: 3px 8px;
+}
+button { cursor: pointer; }
+button:hover { background: #232c44; }
+button.active { background: #2e4a8f; border-color: #4a6fc4; color: #fff; }
+button.danger:hover { background: #5a2330; border-color: #a04050; }
+
+/* ---- top bar ---- */
+#topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: #11151f;
+  border-bottom: 1px solid #232a3d;
+  flex: 0 0 auto;
+}
+.brand { font-size: 14px; color: #8fa3c8; margin-right: 10px; white-space: nowrap; }
+.brand b { color: #e8eefc; }
+.sep { width: 1px; height: 20px; background: #2a3349; margin: 0 4px; }
+.spacer { flex: 1; }
+.hint { color: #5d6b85; font-size: 11px; white-space: nowrap; }
+.check { display: flex; align-items: center; gap: 4px; color: #8fa3c8; }
+#validate-status { font-size: 12px; margin-left: 4px; white-space: nowrap; }
+#validate-status.ok { color: #57c785; }
+#validate-status.warn { color: #e8b64c; cursor: pointer; }
+
+/* ---- main layout ---- */
+#main { display: flex; flex: 1 1 auto; min-height: 0; }
+
+#toolbar {
+  flex: 0 0 120px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: #11151f;
+  border-right: 1px solid #232a3d;
+  overflow-y: auto;
+}
+#toolbar button { text-align: left; }
+.tool-sep { height: 1px; background: #2a3349; margin: 8px 0; }
+.tool-label { color: #5d6b85; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+
+#viewport-wrap { flex: 1 1 auto; position: relative; min-width: 0; }
+#viewport { width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+
+/* ---- side panel ---- */
+#sidepanel {
+  flex: 0 0 270px;
+  padding: 8px 10px;
+  background: #11151f;
+  border-left: 1px solid #232a3d;
+  overflow-y: auto;
+}
+#sidepanel h3 {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #5d6b85;
+  border-bottom: 1px solid #232a3d;
+  padding-bottom: 3px;
+}
+#sidepanel h3:first-child { margin-top: 2px; }
+
+.prop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0;
+  color: #8fa3c8;
+}
+.prop input[type="number"], .prop input[type="text"], .prop select { width: 110px; }
+.prop .empty, .empty { color: #4a5570; font-style: italic; }
+
+#warnings { list-style: none; margin: 0; padding: 0; }
+#warnings li {
+  padding: 4px 6px;
+  margin: 3px 0;
+  border-radius: 4px;
+  background: #2a2313;
+  border: 1px solid #4d3f1a;
+  color: #e8b64c;
+  font-size: 12px;
+  cursor: pointer;
+}
+#warnings li:hover { background: #3a3019; }
+#warnings li.empty { background: none; border: none; cursor: default; color: #4a5570; }
+
+/* ---- status bar ---- */
+#statusbar {
+  display: flex;
+  gap: 18px;
+  padding: 3px 10px;
+  background: #11151f;
+  border-top: 1px solid #232a3d;
+  color: #5d6b85;
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+#status-coords { margin-left: auto; font-variant-numeric: tabular-nums; }

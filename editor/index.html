@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BlockBlitz Map Editor</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+
+<div id="topbar">
+  <span class="brand">BlockBlitz <b>Map Editor</b></span>
+  <button id="btn-new" title="Start a new empty map">New</button>
+  <button id="btn-open" title="Open a map JSON file">Open…</button>
+  <input type="file" id="file-open" accept=".json,application/json" hidden>
+  <button id="btn-save" title="Download this map as JSON (drop it into maps/ on the server)">Save</button>
+  <span class="sep"></span>
+  <button id="btn-undo" title="Ctrl+Z">↩ Undo</button>
+  <button id="btn-redo" title="Ctrl+Y">↪ Redo</button>
+  <span class="sep"></span>
+  <label class="check" title="Toggle grid snapping (G)"><input type="checkbox" id="chk-snap" checked> Snap</label>
+  <select id="sel-snapstep" title="Grid snap size">
+    <option value="0.25">0.25</option>
+    <option value="0.5" selected>0.5</option>
+    <option value="1">1</option>
+  </select>
+  <span class="sep"></span>
+  <button id="btn-validate" title="Re-run validation">Validate</button>
+  <span id="validate-status" class="ok">✓ no issues</span>
+  <span class="spacer"></span>
+  <span class="hint">right-drag rotate · middle-drag pan · wheel zoom · <b>T</b> top view · <b>G</b> snap · <b>R</b> rotate · <b>Ctrl+D</b> duplicate · <b>Del</b> delete · <b>Ctrl+Z/Y</b> undo/redo</span>
+</div>
+
+<div id="main">
+  <div id="toolbar">
+    <button class="tool active" data-tool="select" title="Select / move (V)">➤ Select</button>
+    <button class="tool" data-tool="block" title="Place a block (B)">▣ Block</button>
+    <button class="tool" data-tool="stairs" title="Place stairs (S)">▤ Stairs</button>
+    <button class="tool" data-tool="weapon" title="Place a weapon spawn (W)">✦ Weapon</button>
+    <button class="tool" data-tool="spawn" title="Place a player spawn (P)">⚑ Spawn</button>
+    <button class="tool danger" data-tool="delete" title="Click objects to delete them (X)">✕ Delete</button>
+    <div class="tool-sep"></div>
+    <div class="tool-label">Import built-in</div>
+    <button id="btn-import-classic">Classic</button>
+    <button id="btn-import-towers">Towers</button>
+  </div>
+
+  <div id="viewport-wrap"><canvas id="viewport"></canvas></div>
+
+  <div id="sidepanel">
+    <h3>Map</h3>
+    <div id="map-settings"></div>
+    <h3>Selection</h3>
+    <div id="props"><div class="empty">Nothing selected</div></div>
+    <h3>Validation <span id="warn-count"></span></h3>
+    <ul id="warnings"><li class="empty">—</li></ul>
+  </div>
+</div>
+
+<div id="statusbar">
+  <span id="status-tool">Tool: Select</span>
+  <span id="status-snap">Snap: 0.5</span>
+  <span id="status-coords">x: — z: —</span>
+</div>
+
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/materialsLibrary/babylonjs.materials.min.js"></script>
+<script src="builtinMaps.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>
