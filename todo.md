@@ -197,9 +197,94 @@ bolt-on later instead of a rewrite.
       data-driven (JSON list of primitives with parenting) so the same interpreter
       renders both the live game and the creator tool's preview — bigger effort, only
       after the map tool's pattern is proven.
-- [ ] Kill feed — small "Alice killed Bob (Rifle)" text, top-right or similar, briefly on
-      each kill. Server already logs/tracks kills; mostly client HUD + one new broadcast.
+- [x] Kill feed — top-right, briefly on each kill: "Killer WEAPON Victim", team-colored in
+      TDM, own name highlighted. The server collects a `KillEvent` per kill inside `FireWeapon`
+      (`server/Lobby.cs`) — killer/victim name, weapon name, both teams — and the tick loop
+      broadcasts a low-frequency JSON `kills` message (only when non-empty, same pattern as the
+      `shots` tracer broadcast) immediately rather than waiting for the next state tick, since
+      kills are rare. Client (`client/game.js`) builds each entry with `textContent`, not
+      `innerHTML`, since killer/victim names are user-chosen. Verified headlessly: a chasing
+      knife bot killed a stationary target three times, and every kill broadcast both bots
+      received had the correct killer/victim/weapon.
 - [ ] Positional/3D audio — gunshots/footsteps currently play at flat volume regardless of
       direction/distance; spatializing them (Babylon's audio engine supports this) would be
       a meaningfully bigger feel upgrade than it sounds, especially with jump/verticality.
 - [ ] Spectator mode
+- [x] Decoupled `TickRate` from every hardcoded-tick-count constant, so it can actually be
+      changed without silently breaking things, and gave the client a real fixed-timestep
+      input loop so it can actually deliver a higher rate. Three fixes, in the order they were
+      found:
+        1. **Movement speed was tied to input rate, not tick rate.** The server applies
+           `dt = 1/TickRate` once per *received* input (`server/Lobby.cs` `Step`), not per
+           elapsed wall time, so a mismatch between the client's assumed rate and the server's
+           actual rate meant the wrong distance per input. The client's prediction `DT` is now
+           set from `welcome.tickRate` the moment it arrives (`client/game.js`).
+        2. **Weapon timing and the lag-comp window were raw tick counts, not real time.**
+           `FireIntervalTicks`/`ReloadTicks` (`server/Weapons.cs`) and `Player.HistorySize`
+           (`server/Player.cs`) were fixed numbers tuned at 60Hz — bumping `TickRate` alone
+           would have silently sped up every gun's fire/reload rate and shrunk the lag-comp
+           window. `WeaponDef` now stores `FireIntervalSec`/`ReloadSec` and computes ticks
+           from `Lobby.TickRate` on demand; `Weapons.EquipTicks` and `Player.HistorySize` do
+           the same. `RespawnDelayTicks`/`ResultsDelayTicks`/`PickupRespawnTicks` already
+           scaled correctly (`TickRate * seconds`) and needed no change.
+        3. **The client's input loop couldn't reliably send faster than ~64Hz.** It used
+           `setInterval(inputTick, 1000/tickRate)`, and `setInterval` can't hit sub-~16ms
+           periods on Windows — it clamps to the ~15.6ms default system timer tick. Replaced
+           with a proper fixed-timestep accumulator (`pumpInputLoop` in `client/game.js`),
+           pumped once per rendered frame from Babylon's `engine.runRenderLoop` (which itself
+           runs on `requestAnimationFrame`, not a JS timer). It tracks real elapsed time via
+           `performance.now()` and drains it in exact `1/tickRate` steps — 0, 1, or several
+           `inputTick()` calls per frame depending on how the browser's frame rate compares to
+           the target tick rate — so delivered rate no longer depends on a timer hitting an
+           exact period. Verified with a matching fix in the headless test bots (Node's
+           `setInterval` has the identical floor; bots now pump via `setImmediate` + a
+           `process.hrtime`-based accumulator, mirroring the client): achieved input rate
+           measured *exactly* 30/60/128 in each configuration, vs. the ~64Hz ceiling before.
+      **While verifying 128Hz specifically, this surfaced two more, separate findings — not
+      fixed here, since they're beyond "give the client a working accumulator":**
+        - **A latent server bug the accumulator exposed**: semi-auto fire-edge detection
+          (`server/Lobby.cs` `Step`) only looked at the *last* input drained per tick
+          (`p.Latest`) to decide "was this a fresh press". At a high enough input rate that
+          two inputs can land in the same server tick — rare at 30/60Hz, common once input
+          rate is pushed toward the tick rate — a press+release pair landing in one tick could
+          be silently swallowed, since only the trailing input's `Fire` flag was ever
+          examined. **Fixed**: `freshFirePress` is now tracked across every input drained that
+          tick, not just the last one.
+        - **A Windows-specific server ceiling — NOT present in the actual deployment target.**
+          With everything above in place, knife fire rate at 128Hz measured ~1.4 shots/sec
+          against an expected ~2.5 (30/60Hz matched fine, ~2.4-2.6) when the server ran
+          natively on this Windows dev box. Traced with raw tick-delta logging (each binary
+          state broadcast carries the server's `_tick` counter): at *both* 60Hz and 128Hz
+          config, native-Windows broadcasts arrived with `delta=1` roughly every 15-16ms — the
+          server's own `PeriodicTimer`-driven tick loop (`Lobby.RunAsync`) has the same
+          ~15.6ms Windows timer floor the client's old `setInterval` had, pinned at ~63 real
+          invocations/sec regardless of configured `TickRate`. Movement speed still came out
+          exactly right anyway, because `dt` is applied per *drained input* inside the
+          per-tick while-loop (multiple queued inputs between the server's slower real ticks
+          still each get correct `dt`) — but `_tick` itself only advances once per real Step()
+          *call*, so anything gated on reaching an absolute `_tick` value (fire cooldown,
+          reload, respawn) silently ran at only ~63/128 of intended real-world speed.
+          **Re-tested the same way inside the actual Docker deployment target (Linux base
+          image, `docker compose build/up`) and the ceiling is gone**: raw tick deltas at
+          128Hz arrived every ~5-9ms (vs. the true 7.8ms target — much closer than Windows'
+          ~15-16ms), fire rate measured 2.8/s (vs. 1.4 natively), and 16-bot bandwidth hit
+          12.5 Mbps — in line with true ~2.13x-of-60Hz scaling, vs. only 6.4 Mbps when
+          Windows' timer floor was silently capping real throughput. Confirms this was a
+          Windows dev-machine artifact (Linux's default timer granularity is much finer than
+          Windows'), not a fundamental limit of the design — **128Hz is realistically usable
+          on the actual Linux deployment target already, with no further server changes
+          needed.** Worth a from-scratch confirmation on real target hardware before fully
+          trusting it (CPU-constrained hosts, different kernels, etc. could still vary), but
+          the earlier "128Hz isn't achievable" conclusion was specific to testing on Windows.
+      **Full 30/60/128Hz results** (16 moving bots, each pumping input via the same
+      accumulator as the real client), native Windows vs. the Linux Docker image:
+      | | 30Hz (Win / Docker) | 60Hz (Win / Docker) | 128Hz (Win / Docker) |
+      |---|---|---|---|
+      | Achieved input delivery | exact / exact | exact / exact | exact / exact |
+      | Move speed (target 6 u/s) | 5.6 / 5.6 | 6.0 / 6.0 | 6.0 / 5.8 |
+      | Knife fire rate (target ~2.5/s) | 2.4-2.6 / 2.6 | 2.6 / 2.6 | 1.4 / **2.8** |
+      | 16-bot bandwidth | 2.6 / 2.7 Mbps | 5.7 / 5.8 Mbps | 6.4 / **12.5** Mbps |
+      | CPU (16 bots) | ~4% of 1 core / 6% (container) | ~12% / 10% | ~22% / **24%** |
+      Reverted to the shipped 60/60 after testing (both native and the Docker image) — 30Hz
+      and 60Hz are both fully correct everywhere; 128Hz is now believed usable on the real
+      (Linux) deployment target without the server-side timer fix originally thought needed.

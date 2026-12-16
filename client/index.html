@@ -150,11 +150,27 @@
       font: 500 12px system-ui, sans-serif; color: #7f9bc4; text-decoration: underline; cursor: pointer;
     }
     #changeNameLink:hover { color: #b7cbe8; }
-    .browserRow { display: flex; gap: 8px; width: 100%; align-items: center; }
+    .browserRow { display: flex; gap: 8px; width: 100%; align-items: flex-end; }
     .browserRow input[type="text"] { flex: 1; min-width: 0; }
-    .browserRow select { flex: 0 0 150px; font-size: 14px !important; padding: 10px 6px !important; }
-    .browserRow input[type="number"] { flex: 0 0 60px; }
     .browserRow button { flex: 0 0 auto; }
+
+    /* Create-lobby block: its own bordered card so it reads as a distinct step from the
+       lobby list below, with each input labeled instead of relying on placeholder/title text. */
+    #createBlock {
+      width: 100%; display: flex; flex-direction: column; gap: 10px;
+      padding: 14px; border: 1px solid #21304a; border-radius: 10px; background: rgba(20,28,46,0.4);
+    }
+    #createBlockTitle { font: 700 11px system-ui, sans-serif; letter-spacing: 2px; color: #7f9bc4; }
+    .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .field label {
+      font: 600 10px system-ui, sans-serif; letter-spacing: 1px; text-transform: uppercase;
+      color: #7f9bc4; white-space: nowrap;
+    }
+    .field input, .field select { width: 100%; box-sizing: border-box; }
+    .field select { font-size: 14px !important; padding: 10px 6px !important; }
+    .field.grow { flex: 1; }
+    .field.select { flex: 0 0 150px; }
+    .field.narrow { flex: 0 0 78px; }
     #lobbyList td.map { color: #9fb4d6; font-size: 13px; }
     #lobbyList td.mode { color: #7fd7ff; font-size: 12px; letter-spacing: 1px; }
     #createBtn, #joinCodeBtn {
@@ -207,6 +223,23 @@
     #scoreboard tr.teamHeader.red td { color: #ff5d5d; }
     #scoreboard tr.teamHeader.blue td { color: #5db3ff; }
 
+    /* Kill feed: recent kills, top-right below the lobby badge. Each entry fades out on its own
+       timer (see game.js) rather than the whole list scrolling/resizing awkwardly. */
+    #killFeed {
+      position: fixed; right: 14px; top: 40px; z-index: 6; pointer-events: none;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
+    }
+    .killEntry {
+      background: rgba(8,10,18,0.75); border-radius: 6px; padding: 5px 10px;
+      font: 600 13px system-ui, sans-serif; color: #dbe7ff; text-shadow: 0 1px 2px #000;
+      opacity: 1; transition: opacity 500ms ease-out; white-space: nowrap;
+    }
+    .killEntry.fade { opacity: 0; }
+    .killEntry .weapon { color: #7f9bc4; font-size: 11px; letter-spacing: 1px; margin: 0 5px; }
+    .killEntry .name.red { color: #ff5d5d; }
+    .killEntry .name.blue { color: #5db3ff; }
+    .killEntry .name.me { color: #ffe38a; }
+
     /* Floating name tags (positioned in JS) */
     .nametag {
       position: fixed; transform: translate(-50%, -100%); padding: 1px 6px;
@@ -237,6 +270,7 @@
   <div id="weaponName" class="hidden">PISTOL</div>
   <div id="ammo" class="hidden"><span class="clip"><span class="cur">30</span>/<span class="mag">30</span></span><span class="reloading">RELOADING…</span></div>
   <div id="hud"></div>
+  <div id="killFeed"></div>
   <div id="scoreboard" class="hidden">
     <table>
       <thead><tr><th>Player</th><th class="c">K</th><th class="c">D</th></tr></thead>
@@ -289,19 +323,40 @@
         <a id="changeNameLink">Change name</a>
       </div>
 
-      <div class="browserRow">
-        <input id="createNameInput" type="text" placeholder="Lobby name" maxlength="24" autocomplete="off" />
-        <select id="createMapInput" title="Map"></select>
-        <input id="createMaxInput" type="number" min="2" max="16" value="8" title="Max players" />
-      </div>
-      <div class="browserRow">
-        <select id="createModeInput" title="Game mode">
-          <option value="ffa">Free-For-All</option>
-          <option value="tdm">Team Deathmatch</option>
-        </select>
-        <input id="createScoreInput" type="number" min="1" max="200" value="30" title="Score limit (kills)" />
-        <input id="createTimeInput" type="number" min="1" max="60" value="10" title="Time limit (minutes)" />
-        <button id="createBtn">CREATE</button>
+      <div id="createBlock">
+        <div id="createBlockTitle">CREATE LOBBY</div>
+        <div class="browserRow">
+          <div class="field grow">
+            <label for="createNameInput">Lobby name</label>
+            <input id="createNameInput" type="text" placeholder="Lobby name" maxlength="24" autocomplete="off" />
+          </div>
+          <div class="field select">
+            <label for="createMapInput">Map</label>
+            <select id="createMapInput"></select>
+          </div>
+          <div class="field narrow">
+            <label for="createMaxInput">Max players</label>
+            <input id="createMaxInput" type="number" min="2" max="16" value="8" />
+          </div>
+        </div>
+        <div class="browserRow">
+          <div class="field select">
+            <label for="createModeInput">Mode</label>
+            <select id="createModeInput">
+              <option value="ffa">Free-For-All</option>
+              <option value="tdm">Team Deathmatch</option>
+            </select>
+          </div>
+          <div class="field narrow">
+            <label for="createScoreInput">Score limit</label>
+            <input id="createScoreInput" type="number" min="1" max="200" value="30" title="Score limit (kills)" />
+          </div>
+          <div class="field narrow">
+            <label for="createTimeInput">Time (min)</label>
+            <input id="createTimeInput" type="number" min="1" max="60" value="10" title="Time limit (minutes)" />
+          </div>
+          <button id="createBtn">CREATE</button>
+        </div>
       </div>
 
       <div class="browserDivider"></div>

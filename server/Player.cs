@@ -10,8 +10,11 @@ namespace BlockBlitz.Server;
 /// </summary>
 public sealed class Player
 {
-    /// <summary>Ticks of position history kept for lag compensation (~1s at 60Hz).</summary>
-    public const int HistorySize = 64;
+    /// <summary>Ticks of position history kept for lag compensation. Expressed as a real-time
+    /// window (~1.067s, the original 64-tick buffer at 60Hz) rather than a raw tick count, so
+    /// the buffer still covers about the same span of real time if the tick rate changes —
+    /// a fixed tick count would otherwise shrink the window as the tick rate goes up.</summary>
+    public static readonly int HistorySize = (int)MathF.Round(64f / 60f * Lobby.TickRate);
 
     public required string Id { get; init; }
     public required WebSocket Socket { get; init; }

@@ -292,11 +292,35 @@ public sealed class Lobby
             while (await timer.WaitForNextTickAsync(ct))
             {
                 _tick++;
-                var hitShooters = Step(dt);
+                var (hitShooters, shots, kills) = Step(dt);
 
                 // Tell each shooter their shot connected, so the client can show a hitmarker.
                 foreach (var shooter in hitShooters)
                     await SendJson(shooter.Socket, new { type = "hit" }, ct);
+
+                // Server-authoritative tracers: broadcast every pellet fired this tick (hit or
+                // miss) so every client in the lobby can see everyone's shots, not just their
+                // own. Sent immediately (not gated to the state broadcast rate) so the tracer
+                // shows up with minimal added latency.
+                if (shots.Count > 0)
+                {
+                    await SendJson(_players.Values, new
+                    {
+                        type = "shots",
+                        shots = shots.Select(s => new { shooterId = s.ShooterId, x = s.X, y = s.Y, z = s.Z, yaw = s.Yaw, pitch = s.Pitch, dist = s.Dist, weapon = s.Weapon }),
+                    }, ct);
+                }
+
+                // Kill feed: broadcast every kill this tick immediately (rare event, no need to
+                // wait for the next state broadcast).
+                if (kills.Count > 0)
+                {
+                    await SendJson(_players.Values, new
+                    {
+                        type = "kills",
+                        kills = kills.Select(k => new { killer = k.Killer, victim = k.Victim, weapon = k.Weapon, killerTeam = k.KillerTeam, victimTeam = k.VictimTeam }),
+                    }, ct);
+                }
 
                 if (_tick % ticksPerSend == 0)
                     await Broadcast(ct);
@@ -305,10 +329,13 @@ public sealed class Lobby
         catch (OperationCanceledException) { /* lobby closed */ }
     }
 
-    /// <summary>Advances the world one step. Returns the players whose shots connected this tick.</summary>
-    private List<Player> Step(float dt)
+    /// <summary>Advances the world one step. Returns the players whose shots connected this tick,
+    /// every pellet fired (hit or miss) for the tracer broadcast, and every kill for the feed.</summary>
+    private (List<Player> HitShooters, List<ShotEvent> Shots, List<KillEvent> Kills) Step(float dt)
     {
         var hitShooters = new List<Player>();
+        var shots = new List<ShotEvent>();
+        var kills = new List<KillEvent>();
         bool matchActive = _phase == MatchPhase.Playing;
 
         for (int i = 0; i < _map.WeaponPickups.Length; i++)
@@ -318,13 +345,22 @@ public sealed class Lobby
         {
             // Drain every input received since last tick, applying each exactly once so the client's
             // prediction (which does the same) stays in agreement. Cap to bound a flood.
+            //
+            // freshFirePress is tracked per dequeued input, not just from the tick's last one:
+            // at a high enough input rate relative to the tick rate (e.g. 128Hz with any client
+            // timing jitter), two inputs can land in the same tick, and a semi-auto press+release
+            // that both happen to fall inside that batch would otherwise vanish entirely — only
+            // the last input's Fire flag would ever be examined, so the rising edge is never seen.
             int applied = 0;
+            bool freshFirePress = false;
             while (applied < 16 && p.Inputs.TryDequeue(out var qi))
             {
                 p.Latest = qi;
                 p.AckSeq = qi.Seq;
                 p.Yaw = qi.Yaw;
                 p.Pitch = qi.Pitch;
+                if (qi.Fire && !p.FireHeldPrev) freshFirePress = true;
+                p.FireHeldPrev = qi.Fire;
                 if (p.Alive) { UpdateVertical(p, qi, dt); MovePlayer(p, qi, dt); }
                 applied++;
             }
@@ -379,25 +415,26 @@ public sealed class Lobby
             }
 
             // Firing: server owns the fire-rate cooldown and ammo so clients can't cheat either.
-            // Semi-auto weapons additionally require a fresh press (no holding down for auto-fire).
+            // Semi-auto weapons fire on freshFirePress (a rising edge seen anywhere in this
+            // tick's drained inputs); full-auto just uses the tick's latest held state — it
+            // doesn't need edge detection, and the cooldown below already rate-limits it.
             // Frozen during the post-match winner screen.
             bool hasAmmo = w.InfiniteAmmo || p.CurrentAmmo > 0;
-            bool wantsFire = matchActive && applied > 0 && inp.Fire && !p.Reloading && hasAmmo && _tick >= p.NextShotTick;
-            if (w.SemiAuto && p.FireHeldPrev) wantsFire = false;
+            bool firingSignal = w.SemiAuto ? freshFirePress : inp.Fire;
+            bool wantsFire = matchActive && applied > 0 && firingSignal && !p.Reloading && hasAmmo && _tick >= p.NextShotTick;
             if (wantsFire)
             {
                 p.NextShotTick = _tick + (uint)w.FireIntervalTicks;
                 if (!w.InfiniteAmmo) p.CurrentAmmo--;
-                if (FireWeapon(p, w, inp.RenderTick))
+                if (FireWeapon(p, w, inp.RenderTick, shots, kills))
                     hitShooters.Add(p);
             }
-            if (applied > 0) p.FireHeldPrev = inp.Fire;
 
             RecordHistory(p);
         }
 
         CheckMatchEnd();
-        return hitShooters;
+        return (hitShooters, shots, kills);
     }
 
     // ---- Match lifecycle: score/time limit, winner screen, auto-reset -------------
@@ -652,12 +689,16 @@ public sealed class Lobby
     /// Fires one weapon discharge: casts <see cref="WeaponDef.Pellets"/> hitscan rays (1 for
     /// normal guns, several for the shotgun's spread cone), applies damage per target hit
     /// (a target can take multiple pellets in one shot), and handles kills. Returns true if
-    /// at least one pellet connected, so the caller can show the shooter a hitmarker.
+    /// at least one pellet connected, so the caller can show the shooter a hitmarker. Every
+    /// pellet (hit or miss) is appended to <paramref name="shots"/> so the caller can broadcast
+    /// it as a server-authoritative tracer everyone in the lobby can see. Every kill is appended
+    /// to <paramref name="kills"/> for the kill-feed broadcast.
     /// </summary>
-    private bool FireWeapon(Player shooter, in WeaponDef w, float renderTick)
+    private bool FireWeapon(Player shooter, in WeaponDef w, float renderTick, List<ShotEvent> shots, List<KillEvent> kills)
     {
         Dictionary<Player, float>? hits = null;
         float spreadRad = w.SpreadDeg * MathF.PI / 180f;
+        float ox = shooter.X, oy = shooter.Y + EyeHeight, oz = shooter.Z;
 
         for (int i = 0; i < w.Pellets; i++)
         {
@@ -667,7 +708,9 @@ public sealed class Lobby
                 yaw += ((float)Random.Shared.NextDouble() - 0.5f) * spreadRad;
                 pitch += ((float)Random.Shared.NextDouble() - 0.5f) * spreadRad;
             }
-            if (TryHitscan(shooter, renderTick, w.Range, yaw, pitch, out var target))
+            bool didHit = TryHitscan(shooter, renderTick, w.Range, yaw, pitch, out var target, out var endDist);
+            shots.Add(new ShotEvent(shooter.Id, ox, oy, oz, yaw, pitch, endDist, shooter.WeaponIndex));
+            if (didHit)
             {
                 hits ??= new Dictionary<Player, float>();
                 hits.TryGetValue(target, out var cur);
@@ -686,6 +729,7 @@ public sealed class Lobby
                 shooter.Kills++;
                 target.Deaths++;
                 if (Mode == GameMode.Tdm) _teamKills[shooter.Team]++;
+                kills.Add(new KillEvent(shooter.Name, target.Name, w.Name, shooter.Team, target.Team));
                 _log.LogInformation("{Killer} killed {Victim}", shooter.Name, target.Name);
             }
         }
@@ -695,9 +739,11 @@ public sealed class Lobby
     /// <summary>
     /// Casts a ray from the shooter's eye along the given aim direction (which may be
     /// perturbed from the shooter's actual yaw/pitch for weapon spread) and returns the
-    /// nearest alive player it hits within range.
+    /// nearest alive player it hits within range. <paramref name="endDist"/> reports where the
+    /// ray actually stopped — a wall, a player, or max range — which is what the cosmetic
+    /// tracer is drawn to.
     /// </summary>
-    private bool TryHitscan(Player shooter, float renderTick, float range, float yaw, float pitch, out Player hit)
+    private bool TryHitscan(Player shooter, float renderTick, float range, float yaw, float pitch, out Player hit, out float endDist)
     {
         hit = null!;
 
@@ -738,8 +784,18 @@ public sealed class Lobby
             }
         }
 
+        endDist = best;
         return hit is not null;
     }
+
+    /// <summary>One fired pellet, hit or miss, for the server-authoritative tracer broadcast:
+    /// origin (shooter's eye at fire time), aim direction, and how far it actually travelled
+    /// before stopping on a wall, a player, or max range.</summary>
+    private readonly record struct ShotEvent(string ShooterId, float X, float Y, float Z, float Yaw, float Pitch, float Dist, int Weapon);
+
+    /// <summary>One kill, for the kill-feed broadcast. Team fields are only meaningful in TDM
+    /// (always 0 in FFA) — the client only reads them when it already knows the mode is TDM.</summary>
+    private readonly record struct KillEvent(string Killer, string Victim, string Weapon, int KillerTeam, int VictimTeam);
 
     /// <summary>Slab-method ray/AABB intersection. Returns the entry distance along the ray.</summary>
     private static bool RayAabb(

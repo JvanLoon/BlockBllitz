@@ -317,6 +317,7 @@ function startGame(code, name) {
   const scoreboard = document.getElementById("scoreboard");
   const scoreboardBody = scoreboard.querySelector("tbody");
   const matchHud = document.getElementById("matchHud");
+  const killFeed = document.getElementById("killFeed");
   const roundEnd = document.getElementById("roundEnd");
   const roundEndWinner = document.getElementById("roundEndWinner");
   const roundEndReason = document.getElementById("roundEndReason");
@@ -376,7 +377,7 @@ function startGame(code, name) {
 
   // ---- Prediction / interpolation state -------------------------------------
 
-  const DT = 1 / 60;             // must match the server tick step
+  let DT = 1 / 60;               // must match the server tick step — overwritten from welcome's tickRate
   let MOVE_SPEED = 6;            // from welcome (server authority)
   let SPRINT_MULT = 1.6;         // from welcome
   let GRAVITY = 24;              // from welcome
@@ -607,6 +608,14 @@ function startGame(code, name) {
       myId = msg.id;
       tickRate = msg.tickRate;
       sendRate = msg.sendRate;
+      if (msg.tickRate) {
+        // Prediction's per-input timestep must match the server's actual tick rate — the
+        // server advances a player exactly DT per input it receives, so a mismatch here means
+        // our own movement runs at the wrong speed and prediction disagrees with the server
+        // (see the 128Hz investigation that found this). The input-send cadence itself just
+        // reads `tickRate` every frame via the accumulator (below) — no restart needed here.
+        DT = 1 / msg.tickRate;
+      }
       weaponDefs = msg.weapons || [];
       if (weaponDefs[myWeapon]) {
         ammoMag.textContent = weaponDefs[myWeapon].mag;
@@ -657,6 +666,10 @@ function startGame(code, name) {
       applyMatchState(msg);
     } else if (msg.type === "hit") {
       showHitmarker();
+    } else if (msg.type === "shots") {
+      applyServerShots(msg.shots);
+    } else if (msg.type === "kills") {
+      for (const k of msg.kills || []) addKillFeedEntry(k);
     } else if (msg.type === "pong") {
       lastRtt = performance.now() - msg.t;
       lastPongAt = performance.now();
@@ -716,7 +729,7 @@ function startGame(code, name) {
    * unresponsive view. */
   function handleUnexpectedDisconnect() {
     disconnectedUnexpectedly = true;
-    clearInterval(inputLoopHandle);
+    inputLoopStopped = true;
     firing = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     overlay.classList.add("hidden");
@@ -866,6 +879,32 @@ function startGame(code, name) {
     SFX.hitmarker();
   }
 
+  // Kill feed: "Killer WEAPON Victim", top-right, briefly. Names are user-chosen so built with
+  // textContent (not innerHTML) to avoid injecting markup. Team-colored in TDM; the local
+  // player's own name (as killer or victim) is highlighted so a death is easy to spot at a glance.
+  function addKillFeedEntry(k) {
+    const entry = document.createElement("div");
+    entry.className = "killEntry";
+
+    const nameSpan = (n, team) => {
+      const s = document.createElement("span");
+      s.textContent = n;
+      s.className = "name" + (gameMode === "tdm" ? (team === 0 ? " red" : " blue") : "") + (n === name ? " me" : "");
+      return s;
+    };
+    const weaponSpan = document.createElement("span");
+    weaponSpan.className = "weapon";
+    weaponSpan.textContent = (k.weapon || "").toUpperCase();
+
+    entry.append(nameSpan(k.killer, k.killerTeam), weaponSpan, nameSpan(k.victim, k.victimTeam));
+    killFeed.appendChild(entry);
+
+    while (killFeed.children.length > 5) killFeed.removeChild(killFeed.firstChild);
+
+    setTimeout(() => entry.classList.add("fade"), 4000);
+    setTimeout(() => entry.remove(), 4500);
+  }
+
   function applyState(msg) {
     latestPlayers = msg.players;
 
@@ -980,9 +1019,11 @@ function startGame(code, name) {
   }
 
   // One input tick: build the input, predict our own movement locally, buffer it for
-  // reconciliation, and send it. Runs at the server tick rate so prediction stays in step.
+  // reconciliation, and send it. Runs at the server tick rate so prediction stays in step —
+  // restarted at the right interval once "welcome" tells us what that rate actually is (see
+  // below; it starts at a 60Hz guess so there's something running before that arrives).
   // Handle kept so an unexpected disconnect can stop the game from doing anything further.
-  const inputLoopHandle = setInterval(() => {
+  function inputTick() {
     if (ws.readyState !== WebSocket.OPEN) return;
     const active = pointerLocked && myAlive;             // only move while locked & alive
     const shooting = firing && pointerLocked && myAlive;
@@ -1040,10 +1081,49 @@ function startGame(code, name) {
     if (active && (input.fwd || input.back || input.left || input.right)) {
       SFX.footstepThrottled(320);
     }
-  }, 1000 / 60);
+  }
+
+  // Fixed-timestep accumulator for inputTick, pumped once per rendered frame (see the render
+  // loop below) instead of a setInterval. setInterval can't reliably hit sub-~16ms periods —
+  // on Windows it clamps to the ~15.6ms system timer tick (~64Hz), which silently caps real
+  // input delivery below whatever tickRate the server is actually configured for. The
+  // accumulator instead tracks real elapsed time and drains it in exact 1/tickRate steps, so
+  // it stays correct (0, 1, or several ticks per frame) regardless of how often — or how
+  // irregularly — the browser actually calls us.
+  let inputAccumulator = 0;
+  let lastInputPumpTime = performance.now();
+  let inputLoopStopped = false;
+  const MAX_INPUT_TICKS_PER_FRAME = 8; // guard against a catch-up flood after a stall (backgrounded tab, GC pause)
+
+  function pumpInputLoop() {
+    if (inputLoopStopped) return;
+    const now = performance.now();
+    // Clamp elapsed so a long stall loses simulated time instead of queuing a huge burst.
+    const elapsed = Math.min((now - lastInputPumpTime) / 1000, 0.25);
+    lastInputPumpTime = now;
+    inputAccumulator += elapsed;
+
+    const step = 1 / tickRate;
+    let ticks = 0;
+    while (inputAccumulator >= step && ticks < MAX_INPUT_TICKS_PER_FRAME) {
+      inputTick();
+      inputAccumulator -= step;
+      ticks++;
+    }
+  }
 
   // ---- Tracer effect --------------------------------------------------------
 
+  function spawnTracerLine(start, end) {
+    const line = BABYLON.MeshBuilder.CreateLines("tracer", { points: [start, end] }, scene);
+    line.color = new BABYLON.Color3(1, 0.85, 0.4);
+    line.isPickable = false;
+    setTimeout(() => line.dispose(), 55);
+  }
+
+  // Instant local feedback for our own shot, predicted at the client's fire cadence (the
+  // server is authoritative for actual hits/ammo — see the "shots" broadcast below for what
+  // everyone else's shots look like to us).
   function spawnTracer() {
     const dir = camera.getDirection(BABYLON.Axis.Z);
     // Start slightly below/right of the eye so it reads like a barrel, not a laser from your nose.
@@ -1052,11 +1132,23 @@ function startGame(code, name) {
       .add(camera.getDirection(BABYLON.Axis.X).scale(0.18))
       .add(new BABYLON.Vector3(0, -0.12, 0));
     const end = camera.position.add(dir.scale(60));
+    spawnTracerLine(start, end);
+  }
 
-    const line = BABYLON.MeshBuilder.CreateLines("tracer", { points: [start, end] }, scene);
-    line.color = new BABYLON.Color3(1, 0.85, 0.4);
-    line.isPickable = false;
-    setTimeout(() => line.dispose(), 55);
+  // Server-authoritative tracers for every pellet fired in the lobby (hit or miss), so we see
+  // enemy shots across the map instead of only our own. Skip our own shots here — those already
+  // got an instant, zero-latency tracer from spawnTracer() above; drawing this one too would
+  // double them up (and it'd lag behind by a round trip).
+  function applyServerShots(shots) {
+    if (!shots) return;
+    for (const s of shots) {
+      if (s.shooterId === myId) continue;
+      const cp = Math.cos(s.pitch), sp = Math.sin(s.pitch);
+      const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+      const dir = new BABYLON.Vector3(cp * sy, -sp, cp * cy);
+      const start = new BABYLON.Vector3(s.x, s.y, s.z);
+      spawnTracerLine(start, start.add(dir.scale(s.dist)));
+    }
   }
 
   // ---- Render loop ----------------------------------------------------------
@@ -1064,6 +1156,8 @@ function startGame(code, name) {
   const hud = document.getElementById("hud");
 
   engine.runRenderLoop(() => {
+    pumpInputLoop();
+
     // Looking is local & instant. Babylon UniversalCamera uses Euler (pitch, yaw, roll).
     camera.rotation.set(pitch, yaw, 0);
     // Our own position comes from client-side prediction (smooth at full framerate).
